@@ -151,7 +151,7 @@ export default async function WebPage({
                     <h3 className="font-black">{product.nombre}</h3>
                     {product.pvp > 0 ? (
                       <span className="rounded-full bg-cyan-50 px-2.5 py-1 text-xs font-black text-cyan-800">
-                        {priceFormatter.format(product.pvp)}
+                        {priceFormatter.format(product.pvp)} con IVA · {priceFormatter.format(product.pvp / (1 + product.iva / 100))} sin IVA
                       </span>
                     ) : null}
                   </div>

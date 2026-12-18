@@ -1,12 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { rows, run } from "./db";
+import { rows, run, transaction } from "./db";
 
+export type StoreLine = {
+  productId: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  iva: number;
+};
 export type PublicStoreProduct = {
   id: string;
   codigo: string;
   nombre: string;
   descripcionPublica: string;
   imagenUrl: string | null;
+  iva: number;
   pvp: number;
   categoriaPublica: string;
   destacado: boolean;
@@ -34,6 +42,7 @@ export async function createPublicQuoteRequest(input: {
   servicio?: string;
   material?: string;
   cantidad?: string;
+  cart?: string;
   mensaje: string;
 }) {
   const nombre = normalizeText(input.nombre);
@@ -45,7 +54,9 @@ export async function createPublicQuoteRequest(input: {
   const mensaje = normalizeText(input.mensaje);
 
   if (!nombre || !email || !mensaje) {
-    throw new Error("Debes completar nombre, email y detalles para solicitar presupuesto.");
+    throw new Error(
+      "Debes completar nombre, email y detalles para solicitar presupuesto.",
+    );
   }
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -60,21 +71,59 @@ export async function createPublicQuoteRequest(input: {
   ensureMax(cantidad, 30, "La cantidad");
   ensureMax(mensaje, 4000, "El mensaje");
 
-  await run(
-    `INSERT INTO public_quote_requests
+  return transaction(async () => {
+    const id = randomUUID();
+    const items: StoreLine[] = [];
+    if (input.cart) {
+      if (input.cart.length > 2000) throw new Error("Carrito no válido.");
+      const cart = JSON.parse(input.cart);
+      if (!Array.isArray(cart) || !cart.length || cart.length > 3)
+        throw new Error("Revisa el carrito.");
+      const catalog = await getPublicStoreProducts();
+      for (const line of cart) {
+        const product = catalog.find((p) => p.id === line.id);
+        if (
+          !product ||
+          product.pvp <= 0 ||
+          product.pvp !== line.price ||
+          product.iva !== line.iva ||
+          !Number.isInteger(line.quantity) ||
+          line.quantity < 1 ||
+          line.quantity > 999 ||
+          items.some((i) => i.productId === line.id)
+        )
+          throw new Error("Revisa el carrito.");
+        items.push({
+          productId: product.id,
+          name: product.nombre,
+          quantity: line.quantity,
+          unitPrice: product.pvp,
+          iva: product.iva,
+        });
+      }
+    }
+    await run(
+      `INSERT INTO public_quote_requests
       (id, nombre, email, telefono, servicio, material, cantidad, mensaje, estado, creado_en)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    randomUUID(),
-    nombre,
-    email,
-    telefono || null,
-    servicio || null,
-    material || null,
-    cantidad || null,
-    mensaje,
-    "NUEVA",
-    nowIso(),
-  );
+      id,
+      nombre,
+      email,
+      telefono || null,
+      items.length ? "Pedido web" : servicio || null,
+      material || null,
+      cantidad || null,
+      mensaje,
+      "NUEVA",
+      nowIso(),
+    );
+    await run(
+      "INSERT INTO store_requests(request_id, items) VALUES (?, ?)",
+      id,
+      JSON.stringify(items),
+    );
+    return id;
+  });
 }
 
 export async function getPublicStoreProducts() {
@@ -82,7 +131,7 @@ export async function getPublicStoreProducts() {
     id: string;
     codigo: string;
     nombre: string;
-    descripcion: string | null;
+    iva_porcentaje: number;
     descripcion_publica: string | null;
     imagen_url: string | null;
     galeria_imagenes: string | null;
@@ -90,7 +139,7 @@ export async function getPublicStoreProducts() {
     categoria_publica: string | null;
     destacado: number;
   }>(
-    `SELECT id, codigo, nombre, descripcion, descripcion_publica, imagen_url, galeria_imagenes, pvp, categoria_publica, destacado
+    `SELECT id, codigo, nombre, iva_porcentaje, descripcion_publica, imagen_url, galeria_imagenes, pvp, categoria_publica, destacado
      FROM products
      WHERE activo = 1
        AND visible_en_tienda = 1
@@ -101,9 +150,12 @@ export async function getPublicStoreProducts() {
     id: product.id,
     codigo: product.codigo,
     nombre: product.nombre,
-    descripcionPublica: product.descripcion_publica || product.descripcion || "Producto fabricado bajo pedido con acabado cuidado.",
+    descripcionPublica:
+      product.descripcion_publica ||
+      "Producto fabricado bajo pedido con acabado cuidado.",
     imagenUrl: product.imagen_url || null,
     galeriaImagenes: parseGalleryImages(product.galeria_imagenes),
+    iva: Number(product.iva_porcentaje ?? 21),
     pvp: Number(product.pvp ?? 0),
     categoriaPublica: product.categoria_publica || "Impresion 3D",
     destacado: Boolean(product.destacado),
@@ -119,10 +171,16 @@ function parseGalleryImages(value?: string | null) {
   try {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return parsed.filter((item): item is string => typeof item === "string" && item.startsWith("/products/"));
+      return parsed.filter(
+        (item): item is string =>
+          typeof item === "string" && item.startsWith("/products/"),
+      );
     }
   } catch {
-    return raw.split(/[\n,]+/).map((item) => item.trim()).filter((item) => item.startsWith("/products/"));
+    return raw
+      .split(/[\n,]+/)
+      .map((item) => item.trim())
+      .filter((item) => item.startsWith("/products/"));
   }
 
   return [];

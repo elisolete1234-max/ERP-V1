@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
 import {
   authenticateUser,
+  listRoles,
+  requireCurrentUser,
   clearSessionCookie,
   createInitialAdmin,
   createUserRecord,
@@ -12,6 +14,9 @@ import {
   invalidateUserSession,
   logAuditEvent,
   requestPasswordReset,
+  inviteUser,
+  sendAccessLink,
+  PASSWORD_RESET_GENERIC_MESSAGE,
   resetPassword,
   readCurrentSessionToken,
   requirePermission,
@@ -61,6 +66,7 @@ import {
   updateMaterialRecord,
   updateOrderRecord,
   updatePrinterRecord,
+  setPrinterMaintenance,
   updateProductRecord,
   cancelPurchaseRequest,
 } from "@/lib/erp-service";
@@ -106,7 +112,7 @@ function maybeCheckbox(formData: FormData, key: string) {
 
 function asRole(value: FormDataEntryValue | null) {
   const role = asString(value).toUpperCase();
-  if (role === "ADMIN" || role === "OPERADOR" || role === "GESTOR_FINANCIERO" || role === "CLIENTE") {
+  if (listRoles().includes(role as AppRole)) {
     return role as AppRole;
   }
   throw new Error("Rol de usuario no valido.");
@@ -245,14 +251,11 @@ export async function requestPasswordResetAction(formData: FormData) {
       requestedIp: headerStore.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null,
       userAgent: headerStore.get("user-agent"),
     });
-    if (result.devResetUrl) {
-      console.info(`[Eli Print 3D] Enlace de recuperacion generado: ${result.devResetUrl}`);
-    }
     redirectWithMessage(result.message, "success", "/?auth=recover");
   } catch (error) {
     unstable_rethrow(error);
-    console.error("No se pudo solicitar recuperacion de contrasena", error);
-    redirectWithMessage("No se pudo preparar la recuperacion. Revisalo en servidor.", "error", "/?auth=recover");
+    console.error("Fallo interno al preparar el correo de recuperación.");
+    redirectWithMessage(PASSWORD_RESET_GENERIC_MESSAGE, "success", "/?auth=recover");
   }
 }
 
@@ -273,7 +276,17 @@ export async function resetPasswordAction(formData: FormData) {
   }
 }
 
+export async function sendAccessAction(formData: FormData) {
+  await executeAndRefresh(() => sendAccessLink(asString(formData.get("id"))), "Enlace enviado.", "/?section=usuarios", {permission:"manage_users"});
+}
+
 export async function createUserAction(formData: FormData) {
+  if (!asString(formData.get("password")) && formData.has("activo")) {
+    return executeAndRefresh(() => inviteUser({
+      nombre:asString(formData.get("nombre")),email:asString(formData.get("email")),
+      role:asRole(formData.get("role")),clienteId:asString(formData.get("clienteId"))||null,
+    }),"Usuario creado.","/?section=usuarios",{permission:"manage_users"});
+  }
   await executeAndRefresh(
     () =>
       createUserRecord({
@@ -531,6 +544,7 @@ export async function createProductAction(formData: FormData) {
 }
 
 export async function updateProductAction(formData: FormData) {
+  await requireCurrentUser();
   await executeAndRefresh(
     () =>
       updateProductRecord({
@@ -917,6 +931,16 @@ export async function createPrinterAction(formData: FormData) {
   );
 }
 
+export async function printerMaintenanceAction(formData: FormData) {
+  const id = asString(formData.get("id"));
+  await executeAndRefresh(
+    () => setPrinterMaintenance(id, asString(formData.get("estado"))),
+    "Estado de impresora actualizado.",
+    "/?section=impresoras",
+    { permission: "maintain_printer", auditAction: "printer_maintenance", auditEntityType: "printer", auditEntityId: id },
+  );
+}
+
 export async function updatePrinterAction(formData: FormData) {
   await executeAndRefresh(
     () =>
@@ -1120,12 +1144,13 @@ export async function submitPublicQuoteAction(formData: FormData) {
       servicio: asString(formData.get("servicio")),
       material: asString(formData.get("material")),
       cantidad: asString(formData.get("cantidad")),
-      mensaje: asString(formData.get("mensaje")),
+      cart: asString(formData.get("cart")),
+      mensaje: [asString(formData.get("muestra")), asString(formData.get("mensaje"))].filter(Boolean).join(" · ") || (formData.has("cart") ? "Pedido de catálogo" : ""),
     });
     redirect("/tienda?contact=ok#presupuesto");
   } catch (error) {
     unstable_rethrow(error);
-    const message = error instanceof Error ? error.message : "No se pudo enviar la solicitud.";
+    const message = "No se pudo enviar. Revisa los datos, el precio y la disponibilidad.";
     redirect(`/tienda?contact=error&error=${encodeURIComponent(message)}#presupuesto`);
   }
 }

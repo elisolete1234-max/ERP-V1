@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const PASSWORD_KEYLEN = 64;
-const VALID_ROLES = new Set(["ADMIN", "OPERADOR", "GESTOR_FINANCIERO", "CLIENTE"]);
+const VALID_ROLES = new Set(["JEFE_TALLER", "TECNICO", "DISENADOR", "ADMIN", "OPERADOR", "GESTOR_FINANCIERO", "CLIENTE"]);
 
 function parseArgs(argv) {
   const flags = new Set();
@@ -369,12 +369,12 @@ async function recoverAdmin(flags, emailArg, passwordArg, nameArg) {
 
 async function setRole(flags, emailArg, roleArg) {
   if (!emailArg || !roleArg) {
-    throw new Error("Uso: npm run users:set-role -- [--local|--remote] <email> <ADMIN|OPERADOR|GESTOR_FINANCIERO|CLIENTE>");
+    throw new Error("Uso: npm run users:set-role -- [--local|--remote] <email> <" + [...VALID_ROLES].join("|") + ">");
   }
 
   const role = roleArg.trim().toUpperCase();
   if (!VALID_ROLES.has(role)) {
-    throw new Error("Rol no valido. Usa: ADMIN, OPERADOR, GESTOR_FINANCIERO o CLIENTE.");
+    throw new Error("Rol no valido. Usa: " + [...VALID_ROLES].join(", "));
   }
 
   const context = getDatabase(flags);
@@ -426,6 +426,9 @@ function listRoles() {
         action: "list-roles",
         roles: [
           { role: "ADMIN", description: "Acceso total y gestion de usuarios." },
+          { role: "JEFE_TALLER", description: "Producción y mantenimiento." },
+          { role: "TECNICO", description: "Mantenimiento de impresoras." },
+          { role: "DISENADOR", description: "Fichas tecnicas de productos y consulta de materiales." },
           { role: "OPERADOR", description: "Operacion, fabricacion, stock tecnico y solicitudes de compra." },
           { role: "GESTOR_FINANCIERO", description: "Clientes, pedidos, costes, facturas, pagos y compras." },
           { role: "CLIENTE", description: "Acceso limitado a sus propios pedidos/facturas." },

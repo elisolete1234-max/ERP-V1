@@ -26,7 +26,7 @@ export function calculateMaterialCost(input: {
   const gramsPerUnit = Math.max(0, input.gramsPerUnit);
   const materialPricePerKg = Math.max(0, input.materialPricePerKg);
   const gramsUsed = roundQuantity(gramsPerUnit * quantity);
-  const pricePerGram = roundMoney(materialPricePerKg / 1000);
+  const pricePerGram = materialPricePerKg / 1000;
   const filamentCost = roundMoney(gramsUsed * pricePerGram);
 
   return {

@@ -21,6 +21,7 @@ import {
   updateMaterialAction,
   updateOrderAction,
   updatePrinterAction,
+  printerMaintenanceAction,
   updateProductAction,
 } from "@/app/actions";
 import { calculateProductionCost } from "@/lib/production-costs";
@@ -303,11 +304,12 @@ type OrderCard = {
   factura: { id: string } | null;
 };
 
-function formatCurrency(value: number) {
-  return new Intl.NumberFormat("es-ES", {
+const formatCurrencyFormatter = new Intl.NumberFormat("es-ES", {
     style: "currency",
     currency: "EUR",
-  }).format(value);
+  });
+function formatCurrency(value: number) {
+  return formatCurrencyFormatter.format(value);
 }
 
 function renderMaterialSummary(input: {
@@ -340,11 +342,12 @@ function renderStatusBadge(label: string, tone: StatusTone) {
   );
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("es-ES", {
+const formatDateFormatter = new Intl.DateTimeFormat("es-ES", {
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(new Date(value));
+  });
+function formatDate(value: string) {
+  return formatDateFormatter.format(new Date(value));
 }
 
 function getManufacturingStockAlert(order: Pick<ManufacturingOrder, "estado" | "estado_derivado" | "incidencia" | "tiene_incidencia_stock">) {
@@ -4227,11 +4230,13 @@ export function FinishedInventoryInlineTable({
 
 export function PrintersInlineTable({
   printers,
+  canMaintain = false,
   focusedPrinterCode,
   canManage = true,
   canViewCosts = true,
 }: {
   printers: Printer[];
+  canMaintain?: boolean;
   focusedPrinterCode?: string | null;
   canManage?: boolean;
   canViewCosts?: boolean;
@@ -4239,11 +4244,12 @@ export function PrintersInlineTable({
   const [editingId, setEditingId] = useState<string | null>(null);
 
   return (
-    <table className="table">
+    <table className="table printer-list">
       <thead>
-        <tr><th>Acciones</th><th>ID</th><th>Impresora</th><th>Estado</th><th>Horas</th>{canViewCosts ? <th>Coste/h</th> : null}</tr>
+        <tr>{(canManage || canMaintain) && <th>Acciones</th>}<th>ID</th><th>Impresora</th><th>Estado</th><th>Horas</th>{canViewCosts ? <th>Coste/h</th> : null}</tr>
       </thead>
       <tbody>
+        {!printers.length && <tr><td colSpan={4 + Number(canViewCosts) + Number(canManage || canMaintain)}>No hay impresoras con estos filtros.</td></tr>}
         {printers.map((printer) => {
           const editing = editingId === printer.id;
           const focused = focusedPrinterCode === printer.codigo;
@@ -4265,7 +4271,14 @@ export function PrintersInlineTable({
                     )
               } ${!printer.activo ? "opacity-75" : ""}`.trim()}
             >
-              <td>
+              {(canManage || canMaintain) && <td>
+                {!canManage && canMaintain && printer.activo && !printer.orden_activa_codigo && printer.estado !== "IMPRIMIENDO" && (
+                  <form action={printerMaintenanceAction}>
+                    <input type="hidden" name="id" value={printer.id} />
+                    <input type="hidden" name="estado" value={printer.estado === "LIBRE" ? "MANTENIMIENTO" : "LIBRE"} />
+                    <SubmitButton variant="secondary">{printer.estado === "LIBRE" ? "Iniciar mantenimiento" : "Finalizar mantenimiento"}</SubmitButton>
+                  </form>
+                )}
                 <form id={formId} action={updatePrinterAction}>
                   <input type="hidden" name="id" value={printer.id} />
                 </form>
@@ -4293,7 +4306,7 @@ export function PrintersInlineTable({
                     </form>
                   ) : null}
                 </div>
-              </td>
+              </td>}
               <td>{printer.codigo}</td>
               <td>
                 {editing && canManage ? (
@@ -4330,7 +4343,7 @@ export function PrintersInlineTable({
                     <InlineField label="Estado">
                       <select form={formId} name="estado" defaultValue={printer.estado} className={tableInputClass}>
                         <option value="LIBRE">libre</option>
-                        <option value="IMPRIMIENDO">imprimiendo</option>
+                        {printer.estado === "IMPRIMIENDO" && <option value="IMPRIMIENDO">imprimiendo</option>}
                         <option value="MANTENIMIENTO">mantenimiento</option>
                       </select>
                     </InlineField>

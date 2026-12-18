@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { row, rows, run, transaction } from "./db";
-import { canPerformAction, getCurrentUser, type AppPermission, type CurrentUser } from "./auth";
+import { canPerformAction, getCurrentUser, type AppModule, type AppPermission, type CurrentUser } from "./auth";
 import {
   calculateProductionCost,
   calculateProfitability,
@@ -1083,24 +1083,46 @@ async function restoreOrderInventoryAllocations(orderId: string, orderCode: stri
   await syncFinishedInventoryMetricsForOrder(orderId);
 }
 
-export async function getAppSnapshot() {
-  const [materialIds, inventoryProducts, invoiceIds] = await Promise.all([
-    rows<{ id: string }>(`SELECT id FROM materials`),
-    rows<{ product_id: string }>(`SELECT product_id FROM finished_product_inventory`),
-    rows<{ id: string }>(`SELECT id FROM invoices`),
-  ]);
+function groupById<T>(items: T[], key: (item: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const id = key(item);
+    const group = groups.get(id);
+    if (group) group.push(item);
+    else groups.set(id, [item]);
+  }
+  return groups;
+}
 
-  for (const item of materialIds) {
-    await syncMaterialStockCache(item.id);
-  }
-  for (const item of inventoryProducts) {
-    await syncFinishedInventoryMetrics(item.product_id);
-  }
-  for (const item of invoiceIds) {
-    await syncInvoicePaymentSummary(item.id);
+export async function getAppSnapshot(section?: AppModule, detail = false) {
+  const needs = (...modules: AppModule[]) => !section || modules.includes(section);
+  const productDetail = section === "productos" && detail;
+  const withOrders = needs("dashboard", "pedidos", "clientes") || productDetail;
+  const withInvoices = needs("dashboard", "facturas", "clientes") || productDetail;
+  function load<T>(enabled: boolean) {
+    return (sql: string) => enabled ? rows<T>(sql) : Promise.resolve<T[]>([]);
   }
 
-  const customers = await rows<{
+  // Full maintenance snapshots reconcile caches. Navigation only reads data.
+  if (!section) {
+    const [materialIds, inventoryProducts, invoiceIds] = await Promise.all([
+      rows<{ id: string }>(`SELECT id FROM materials`),
+      rows<{ product_id: string }>(`SELECT product_id FROM finished_product_inventory`),
+      rows<{ id: string }>(`SELECT id FROM invoices`),
+    ]);
+
+    for (const item of materialIds) {
+      await syncMaterialStockCache(item.id);
+    }
+    for (const item of inventoryProducts) {
+      await syncFinishedInventoryMetrics(item.product_id);
+    }
+    for (const item of invoiceIds) {
+      await syncInvoicePaymentSummary(item.id);
+    }
+  }
+
+  const customers = await load<{
     id: string;
     codigo: string;
     nombre: string;
@@ -1109,13 +1131,13 @@ export async function getAppSnapshot() {
     direccion: string | null;
     activo: number;
     fecha_creacion: string;
-  }>(`SELECT * FROM customers`);
+  }>(needs("usuarios", "clientes", "pedidos"))(`SELECT * FROM customers`);
   const normalizedCustomers = sortByNewest(customers.map((customer) => ({
     ...customer,
     activo: parseBoolean(customer.activo),
   })), { dateKeys: ["fecha_creacion"], codeKeys: ["codigo"] });
 
-  const materialsBase = await rows<{
+  const materialsBase = await load<{
     id: string;
     codigo: string;
     nombre: string;
@@ -1137,13 +1159,13 @@ export async function getAppSnapshot() {
     notas: string | null;
     activo: number;
     fecha_actualizacion: string;
-  }>(`SELECT * FROM materials`);
+  }>(needs("dashboard", "materiales", "stock", "productos", "productos-terminados", "solicitudes-compra"))(`SELECT * FROM materials`);
   const materials = sortByNewest(materialsBase.map((material) => ({
     ...material,
     activo: Boolean(material.activo),
   })), { codeKeys: ["codigo"] });
 
-  const productsBase = await rows<{
+  const productsBase = await load<{
     id: string;
     codigo: string;
     nombre: string;
@@ -1169,7 +1191,7 @@ export async function getAppSnapshot() {
     galeria_imagenes: string | null;
     material_nombre: string;
     precio_kg: number;
-  }>(
+  }>(needs("dashboard", "productos", "productos-terminados", "pedidos"))(
     `SELECT p.*, m.nombre AS material_nombre, m.precio_kg
      FROM products p
      JOIN materials m ON m.id = p.material_id`,
@@ -1198,7 +1220,7 @@ export async function getAppSnapshot() {
     };
   }), { codeKeys: ["codigo"] });
 
-  const purchaseRequestsBase = await rows<{
+  const purchaseRequestsBase = await load<{
     id: string;
     codigo: string;
     fecha_solicitud: string;
@@ -1221,7 +1243,7 @@ export async function getAppSnapshot() {
     solicitante_nombre: string | null;
     revisado_por_nombre: string | null;
     registrado_por_nombre: string | null;
-  }>(
+  }>(needs("dashboard", "solicitudes-compra"))(
     `SELECT
        pr.*,
        m.codigo AS material_codigo,
@@ -1241,7 +1263,7 @@ export async function getAppSnapshot() {
     codeKeys: ["codigo"],
   });
 
-  const ordersBase = await rows<{
+  const ordersBase = await load<{
     id: string;
     codigo: string;
     cliente_id: string;
@@ -1257,93 +1279,88 @@ export async function getAppSnapshot() {
     beneficio_total: number;
     observaciones: string | null;
     cliente_nombre: string;
-  }>(
+  }>(withOrders)(
     `SELECT o.*, c.codigo AS cliente_codigo, c.nombre AS cliente_nombre
      FROM orders o
      JOIN customers c ON c.id = o.cliente_id`,
   );
 
-  const orders = sortByNewest(await Promise.all(ordersBase.map(async (order) => {
-    const lineas = await rows<{
-      id: string;
-      codigo: string;
-      pedido_id: string;
-      producto_id: string;
-      producto_codigo: string;
-      cantidad: number;
-      cantidad_desde_stock: number;
-      cantidad_a_fabricar: number;
-      precio_unitario: number;
-      precio_total_linea: number;
-      iva_porcentaje: number;
-      gramos_totales: number;
-      coste_material: number;
-      coste_electricidad_total: number;
-      coste_impresora_total: number;
-      coste_total: number;
-      beneficio: number;
-      producto_nombre: string;
-      tiempo_impresion_horas: number;
-      material_nombre: string;
-      material_color: string;
-      material_id: string;
-    }>(
-      `SELECT
-         l.*,
-         p.codigo AS producto_codigo,
-         p.nombre AS producto_nombre,
-         p.tiempo_impresion_horas,
-         m.nombre AS material_nombre,
-         m.color AS material_color,
-         m.id AS material_id
-       FROM order_lines l
-       JOIN products p ON p.id = l.producto_id
-       JOIN materials m ON m.id = p.material_id
-       WHERE l.pedido_id = ?
-       ORDER BY l.codigo ASC`,
-      order.id,
-    );
-    const historial = await rows<{
-      id: string;
-      pedido_id: string;
-      estado: string;
-      nota: string;
-      fecha: string;
-    }>(`SELECT * FROM order_status_history WHERE pedido_id = ? ORDER BY fecha DESC`, order.id);
-    const ordenesFabricacion = await rows<{
-      id: string;
-      codigo: string;
-      pedido_id: string;
-      linea_pedido_id: string;
-      producto_id: string;
-      cantidad: number;
-      estado: string;
-      impresora_id: string | null;
-      tiempo_estimado_horas: number | null;
-      fecha_inicio: string | null;
-      fecha_fin: string | null;
-      gramos_consumidos: number | null;
-      tiempo_real_horas: number | null;
-      coste_impresora_total: number | null;
-      incidencia: string | null;
-    }>(
-      `SELECT * FROM manufacturing_orders WHERE pedido_id = ? ORDER BY codigo ASC`,
-      order.id,
-    );
-    const factura =
-      (await row<{
-        id: string;
-        fecha: string;
-        total: number;
-        total_pagado: number;
-        importe_pendiente: number;
-        estado_pago: string;
-      }>(
-        `SELECT id, fecha, total, total_pagado, importe_pendiente, estado_pago
-         FROM invoices
-         WHERE pedido_id = ?`,
-        order.id,
-      )) ?? null;
+  const lineasRows = await load<{
+    id: string;
+    codigo: string;
+    pedido_id: string;
+    producto_id: string;
+    producto_codigo: string;
+    cantidad: number;
+    cantidad_desde_stock: number;
+    cantidad_a_fabricar: number;
+    precio_unitario: number;
+    precio_total_linea: number;
+    iva_porcentaje: number;
+    gramos_totales: number;
+    coste_material: number;
+    coste_electricidad_total: number;
+    coste_impresora_total: number;
+    coste_total: number;
+    beneficio: number;
+    producto_nombre: string;
+    tiempo_impresion_horas: number;
+    material_nombre: string;
+    material_color: string;
+    material_id: string;
+  }>(ordersBase.length > 0)(
+    `SELECT
+       l.*,
+       p.codigo AS producto_codigo,
+       p.nombre AS producto_nombre,
+       p.tiempo_impresion_horas,
+       m.nombre AS material_nombre,
+       m.color AS material_color,
+       m.id AS material_id
+     FROM order_lines l
+     JOIN products p ON p.id = l.producto_id
+     JOIN materials m ON m.id = p.material_id
+     ORDER BY l.codigo ASC`,
+  );
+  const historialRows = await load<{
+    id: string;
+    pedido_id: string;
+    estado: string;
+    nota: string;
+    fecha: string;
+  }>(ordersBase.length > 0)(`SELECT * FROM order_status_history ORDER BY fecha DESC`);
+  const ordenesFabricacionRows = await load<{
+    id: string;
+    codigo: string;
+    pedido_id: string;
+    linea_pedido_id: string;
+    producto_id: string;
+    cantidad: number;
+    estado: string;
+    impresora_id: string | null;
+    tiempo_estimado_horas: number | null;
+    fecha_inicio: string | null;
+    fecha_fin: string | null;
+    gramos_consumidos: number | null;
+    tiempo_real_horas: number | null;
+    coste_impresora_total: number | null;
+    incidencia: string | null;
+  }>(ordersBase.length > 0)(
+    `SELECT * FROM manufacturing_orders WHERE pedido_id IS NOT NULL ORDER BY codigo ASC`,
+  );
+  const bills = await load<{ id: string; pedido_id: string; fecha: string; total: number; total_pagado: number; importe_pendiente: number; estado_pago: string }>(ordersBase.length > 0)(
+    `SELECT id, pedido_id, fecha, total, total_pagado, importe_pendiente, estado_pago FROM invoices`,
+  );
+  const linesByOrder = groupById(lineasRows, item => item.pedido_id);
+  const historyByOrder = groupById(historialRows, item => item.pedido_id);
+  const productionByOrder = groupById(ordenesFabricacionRows, item => item.pedido_id);
+  const billByOrder = new Map(bills.map(item => [item.pedido_id, item]));
+
+  const orders = sortByNewest(ordersBase.map((order) => {
+    const lineas = linesByOrder.get(order.id) ?? [];
+    const historial = historyByOrder.get(order.id) ?? [];
+    const ordenesFabricacion = productionByOrder.get(order.id) ?? [];
+    const factura = billByOrder.get(order.id) ?? null;
     const estadoDerivado = deriveOrderStatus({
       estado: order.estado,
       factura,
@@ -1380,9 +1397,9 @@ export async function getAppSnapshot() {
       estado_pago_derivado: estadoPagoDerivado,
       estado_pago_badge_tone: getInvoiceStatusTone(estadoPagoDerivado),
     };
-  })), { dateKeys: ["fecha_pedido"], codeKeys: ["codigo"] });
+  }), { dateKeys: ["fecha_pedido"], codeKeys: ["codigo"] });
 
-  const manufacturingOrdersBase = await rows<{
+  const manufacturingOrdersBase = await load<{
     id: string;
     codigo: string;
     pedido_id: string | null;
@@ -1413,7 +1430,7 @@ export async function getAppSnapshot() {
     precio_kg: number | null;
     impresora_codigo: string | null;
     impresora_nombre: string | null;
-  }>(
+  }>(needs("dashboard", "fabricacion") || productDetail || (section === "impresoras" && detail))(
     `SELECT
        mo.*,
        o.codigo AS pedido_codigo,
@@ -1491,7 +1508,7 @@ export async function getAppSnapshot() {
     };
   }), { dateKeys: ["fecha_inicio", "fecha_fin"], codeKeys: ["codigo"], fallbackToCodeWhenDateMissing: true });
 
-  const stockMovementsBase = await rows<{
+  const stockMovementsBase = await load<{
     id: string;
     codigo: string;
     material_id: string;
@@ -1503,14 +1520,14 @@ export async function getAppSnapshot() {
     material_codigo: string;
     material_nombre: string;
     material_color: string;
-  }>(
+  }>(needs("stock"))(
     `SELECT sm.*, m.codigo AS material_codigo, m.nombre AS material_nombre, m.color AS material_color
      FROM stock_movements sm
      JOIN materials m ON m.id = sm.material_id`,
   );
   const stockMovements = sortByNewest(stockMovementsBase, { dateKeys: ["fecha"], codeKeys: ["codigo"] });
 
-  const invoicesBase = await rows<{
+  const invoicesBase = await load<{
     id: string;
     codigo: string;
     pedido_id: string;
@@ -1526,7 +1543,7 @@ export async function getAppSnapshot() {
     estado_pago: string;
     pedido_codigo: string;
     cliente_nombre: string;
-  }>(
+  }>(withInvoices)(
     `SELECT
        i.*,
        o.codigo AS pedido_codigo,
@@ -1537,9 +1554,21 @@ export async function getAppSnapshot() {
      JOIN customers c ON c.id = i.cliente_id`,
   );
 
-  const invoices = sortByNewest(await Promise.all(
-    invoicesBase.map(async (invoice) => {
-      const totalPagado = roundMoney(invoice.total_pagado ?? 0);
+  const paymentRows = await load<{
+    id: string;
+    codigo: string;
+    factura_id: string;
+    fecha_pago: string;
+    metodo_pago: string;
+    importe: number;
+    notas: string | null;
+  }>(invoicesBase.length > 0)(
+    `SELECT * FROM invoice_payments ORDER BY fecha_pago DESC, codigo DESC`,
+  );
+  const paymentsByInvoice = groupById(paymentRows, item => item.factura_id);
+  const invoices = sortByNewest(
+    invoicesBase.map((invoice) => {
+      const totalPagado = roundMoney((paymentsByInvoice.get(invoice.id) ?? []).reduce((sum, payment) => sum + payment.importe, 0));
       const importePendiente = roundMoney(Math.max(invoice.total - totalPagado, 0));
       const estadoPago =
         totalPagado <= 0 ? "PENDIENTE" : totalPagado < invoice.total ? "PARCIAL" : "PAGADA";
@@ -1550,18 +1579,7 @@ export async function getAppSnapshot() {
         importe_pendiente: importePendiente,
       });
 
-      const pagos = await rows<{
-        id: string;
-        codigo: string;
-        factura_id: string;
-        fecha_pago: string;
-        metodo_pago: string;
-        importe: number;
-        notas: string | null;
-      }>(
-        `SELECT * FROM invoice_payments WHERE factura_id = ? ORDER BY fecha_pago DESC, codigo DESC`,
-        invoice.id,
-      );
+      const pagos = paymentsByInvoice.get(invoice.id) ?? [];
 
       return {
         ...invoice,
@@ -1578,9 +1596,10 @@ export async function getAppSnapshot() {
         pagos: withPaymentDisplayCodes(pagos, invoice.pedido_codigo),
       };
     }),
-  ), { dateKeys: ["fecha"], codeKeys: ["codigo"] });
+    { dateKeys: ["fecha"], codeKeys: ["codigo"] },
+  );
 
-  const finishedInventory = await rows<{
+  const finishedInventory = await load<{
     id: string;
     codigo: string;
     product_id: string;
@@ -1594,7 +1613,7 @@ export async function getAppSnapshot() {
     fecha_actualizacion: string;
     producto_codigo: string;
     producto_nombre: string;
-  }>(
+  }>(needs("dashboard", "productos", "productos-terminados"))(
     `SELECT
        fi.*,
        p.codigo AS producto_codigo,
@@ -1606,7 +1625,7 @@ export async function getAppSnapshot() {
     codeKeys: ["codigo", "producto_codigo"],
   });
 
-  const printers = await rows<{
+  const printers = await load<{
     id: string;
     codigo: string;
     nombre: string;
@@ -1617,7 +1636,7 @@ export async function getAppSnapshot() {
     activo: number;
     fecha_actualizacion: string;
     orden_activa_codigo: string | null;
-  }>(
+  }>(needs("impresoras", "dashboard"))(
     `SELECT
        pr.*,
        mo.codigo AS orden_activa_codigo
@@ -1631,7 +1650,7 @@ export async function getAppSnapshot() {
     activo: parseBoolean(printer.activo),
   })), { codeKeys: ["codigo"] });
 
-  const inventoryMovementsBase = await rows<{
+  const inventoryMovementsBase = await load<{
     id: string;
     codigo: string;
     inventario_tipo: string;
@@ -1642,7 +1661,7 @@ export async function getAppSnapshot() {
     cantidad: number;
     motivo: string;
     referencia: string;
-  }>(`SELECT * FROM inventory_movements`);
+  }>(needs("movimientos"))(`SELECT * FROM inventory_movements`);
   const inventoryMovements = sortByNewest(inventoryMovementsBase, { dateKeys: ["fecha"], codeKeys: ["codigo"] });
 
   return {
@@ -1911,7 +1930,14 @@ export async function getInvoicePaymentsExportRows(status?: string, fromDate?: s
 }
 
 export async function resetDatabase() {
+  if (!process.env.NODE_TEST_CONTEXT && process.env.ELI_TEST_DATABASE !== "1") throw new Error("Solo disponible en pruebas aisladas.");
   await transaction(async () => {
+    await run("DELETE FROM store_requests");
+    await run("DELETE FROM public_quote_requests");
+    await run("DELETE FROM workshop_files");
+    await run("DELETE FROM workshop_events");
+    await run("DELETE FROM staff_costs");
+    await run("DELETE FROM suppliers");
     await run("DELETE FROM audit_logs");
     await run("DELETE FROM password_reset_tokens");
     await run("DELETE FROM user_sessions");
@@ -2949,6 +2975,17 @@ export async function createInvoicePaymentRecord(input: {
   });
 }
 
+export async function setPrinterMaintenance(id: string, state: string) {
+  if (state !== "LIBRE" && state !== "MANTENIMIENTO") throw new Error("Estado no válido.");
+  const result = await run(
+    `UPDATE printers SET estado = ?, fecha_actualizacion = ?
+     WHERE id = ? AND activo = 1 AND estado = ?
+       AND NOT EXISTS (SELECT 1 FROM manufacturing_orders WHERE impresora_id = printers.id AND estado = 'INICIADA')`,
+    state, nowIso(), id, state === "LIBRE" ? "MANTENIMIENTO" : "LIBRE",
+  );
+  if (!result.rowsAffected) throw new Error("Revisa el estado de la impresora y sus órdenes activas.");
+}
+
 export async function createPrinterRecord(input: {
   nombre: string;
   estado?: PrinterState;
@@ -2956,6 +2993,9 @@ export async function createPrinterRecord(input: {
   costeHora?: number;
   ubicacion?: string;
 }) {
+  if (input.estado !== undefined && !["LIBRE", "MANTENIMIENTO"].includes(input.estado)) {
+    throw new Error("Selecciona libre o mantenimiento como estado inicial.");
+  }
   if (!input.nombre.trim()) {
     throw new Error("La impresora necesita un nombre.");
   }
@@ -2990,6 +3030,7 @@ export async function updatePrinterRecord(input: {
   if (!input.id || !input.nombre.trim()) {
     throw new Error("La impresora necesita ID y nombre.");
   }
+  if (!["LIBRE", "MANTENIMIENTO", "IMPRIMIENDO"].includes(input.estado)) throw new Error("Estado no válido.");
   const horasUsoAcumuladas = roundMoney(input.horasUsoAcumuladas ?? 0);
   const costeHora = roundMoney(input.costeHora ?? 0);
   if (horasUsoAcumuladas < 0 || costeHora < 0) {

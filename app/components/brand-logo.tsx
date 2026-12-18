@@ -39,7 +39,7 @@ export function BrandLogo({
         height={dimensions.height}
         priority={priority}
         className={imageClassName}
-        style={{ width: "auto", height: "auto" }}
+        style={{ maxWidth: "100%", height: "auto" }}
       />
       {showName || showSubtitle ? (
         <div>

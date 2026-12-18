@@ -1531,6 +1531,27 @@ summary::-webkit-details-marker {
   }
 }
 
+.printer-list td, .printer-list .button-secondary, .users-table .erp-badge {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.printer-list .button-secondary { max-width: 100%; }
+@media (max-width: 900px) {
+  .printer-list thead { display: none; }
+  .printer-list, .printer-list tbody { display: block; }
+  .printer-list tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .75rem;
+    padding: 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .printer-list tbody tr td { width: auto; padding: 0; max-width: 100%; border: 0; }
+  .printer-list td:has(.table-action-group) { order: 2; flex-basis: 100%; }
+  .printer-list td:has(.odoo-link) { flex: 1 1 12rem; }
+}
+
 .responsive-record-list,
 .responsive-table,
 .invoice-responsive-list,

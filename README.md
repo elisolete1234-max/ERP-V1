@@ -1,6 +1,11 @@
 # Eli Print 3D ERP
 
-Version profesional actual: `v5.0.0`
+Version profesional actual: `v6.0.0`
+
+Tienda en /tienda y taller en /gestion?tab=taller. En Usuarios, verifica primero la
+titularidad de cada correo. Invitar crea una cuenta de la app, no un buzón de Gmail.
+Configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM y APP_BASE_URL
+(origen público HTTPS) para las invitaciones y la recuperación de contraseña.
 
 La V5 parte de la app mas completa (`tienda-publica`) e incluye ERP operativo, tienda publica, usuarios y roles, recuperacion segura de contrasena por email, facturacion, stock, fabricacion, tests y despliegue preparado con Turso/Vercel.
 

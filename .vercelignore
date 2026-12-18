@@ -1,0 +1,8 @@
+.env*
+data/
+backups/
+.test-dist/
+backup.config.json
+*.db*
+*.log
+tmp-*.pdf

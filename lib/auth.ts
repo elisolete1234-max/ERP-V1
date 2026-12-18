@@ -1,9 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from "node:crypto";
-import { row, rows, run } from "./db";
+import { row, rows, run, transaction } from "./db";
 import { sendPasswordResetEmail } from "./email";
 
-export type AppRole = "ADMIN" | "OPERADOR" | "GESTOR_FINANCIERO" | "CLIENTE";
+export type AppRole = "JEFE_TALLER" | "TECNICO" | "DISENADOR" | "ADMIN" | "OPERADOR" | "GESTOR_FINANCIERO" | "CLIENTE";
 export type AppModule =
   | "dashboard"
   | "pedidos"
@@ -50,6 +50,7 @@ export type AppPermission =
   | "purchaseRequest:convertToStockEntry"
   | "purchaseRequest:cancelOwn"
   | "create_printer"
+  | "maintain_printer"
   | "edit_printer"
   | "archive_printer"
   | "restock_finished_inventory"
@@ -88,13 +89,19 @@ export const PASSWORD_RESET_GENERIC_MESSAGE = "Si existe una cuenta con ese emai
 const authStorage = new AsyncLocalStorage<AuthContext>();
 
 const roleLabels: Record<AppRole, string> = {
-  ADMIN: "Administrador",
-  OPERADOR: "Operador de produccion",
+  ADMIN: "Administrador general",
+  JEFE_TALLER: "Responsable de taller",
+  TECNICO: "Técnico de mantenimiento",
+  DISENADOR: "Diseñador",
+  OPERADOR: "Operador de producción",
   GESTOR_FINANCIERO: "Gestor financiero",
   CLIENTE: "Cliente",
 };
 
 const roleModules: Record<AppRole, AppModule[]> = {
+  TECNICO: ["impresoras"],
+  JEFE_TALLER: ["fabricacion", "impresoras", "productos-terminados", "stock", "materiales", "productos", "movimientos", "solicitudes-compra"],
+  DISENADOR: ["productos", "materiales"],
   ADMIN: [
     "dashboard",
     "pedidos",
@@ -136,6 +143,7 @@ const roleModules: Record<AppRole, AppModule[]> = {
 
 const rolePermissions: Record<AppRole, AppPermission[]> = {
   ADMIN: [
+    "maintain_printer",
     "view_costs",
     "view_margins",
     "create_customer",
@@ -215,6 +223,13 @@ const rolePermissions: Record<AppRole, AppPermission[]> = {
     "purchaseRequest:convertToStockEntry",
     "export_data",
   ],
+  TECNICO: ["maintain_printer"],
+  JEFE_TALLER: [
+    "maintain_printer", "start_manufacturing", "complete_manufacturing",
+    "edit_manufacturing", "create_stock_manufacturing", "restock_finished_inventory",
+    "edit_finished_inventory", "purchaseRequest:create", "purchaseRequest:cancelOwn",
+  ],
+  DISENADOR: ["product:create", "product:editTechnical"],
   CLIENTE: [],
 };
 
@@ -303,7 +318,9 @@ async function invalidateSessionsForUser(userId: string) {
 }
 
 function getAppBaseUrl() {
-  return (process.env.APP_BASE_URL?.trim() || "http://localhost:3000").replace(/\/+$/, "");
+  const url = new URL(process.env.APP_BASE_URL?.trim() || "http://localhost:" + (process.env.PORT || "3000"));
+  if(process.env.NODE_ENV==="production" && url.protocol!=="https:") throw new Error("APP_BASE_URL incorrecta");
+  return url.origin;
 }
 
 async function createPasswordResetTokenForUser(input: {
@@ -576,7 +593,8 @@ export async function updateUserRecord(input: {
     userId,
   );
 
-  if (targetActivo !== 1) {
+  if (targetActivo !== 1 || password || email !== existingUser.email || role !== existingUser.role) {
+    await run("UPDATE password_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL",nowIso(),userId);
     await invalidateSessionsForUser(userId);
   }
 
@@ -661,7 +679,28 @@ export async function authenticateUser(input: { email: string; password: string 
   } satisfies CurrentUser;
 }
 
+export async function inviteUser(input: Omit<Parameters<typeof createUserRecord>[0], "password" | "activo">) {
+  await requirePermission("manage_users");
+  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(input.email)) throw new Error("Revisa el correo.");
+  const created = await createUserRecord({...input, activo:true, password:randomBytes(32).toString("hex")});
+  return sendAccessLink(created.id);
+}
+
+export async function sendAccessLink(id: string) {
+  await requirePermission("manage_users");
+  const user = await row<{email:string;role:AppRole}>("SELECT email,role FROM users WHERE id=? AND activo=1",id);
+  if (!user) throw new Error("Cuenta inactiva o inexistente.");
+  try {
+    const result = await requestPasswordReset({email:user.email, invitationRole:getRoleLabel(user.role)});
+    if (!result.sent) return {message:"Se alcanzó el límite de envíos. Espera 15 minutos.",tone:"warn"};
+    return {message:process.env.NODE_ENV==="development" && !process.env.SMTP_HOST ? "Enlace disponible en la consola local." : "Enlace enviado por correo."};
+  } catch {
+    return {message:"Cuenta guardada. No se pudo enviar el enlace. Comprueba SMTP y reintenta desde Usuarios.",tone:"warn"};
+  }
+}
+
 export async function requestPasswordReset(input: {
+  invitationRole?: string;
   email: string;
   requestedIp?: string | null;
   userAgent?: string | null;
@@ -681,14 +720,15 @@ export async function requestPasswordReset(input: {
     : null;
 
   if (user?.activo === 1) {
-    const reset = await createPasswordResetTokenForUser({
+    const reset = await transaction(() => createPasswordResetTokenForUser({
       userId: user.id,
       email: user.email,
       requestedIp: input.requestedIp,
       userAgent: input.userAgent,
-    });
+    }));
     if (reset) {
       await sendPasswordResetEmail({
+        invitationRole: input.invitationRole,
         to: user.email,
         resetUrl: reset.resetUrl,
         expiresMinutes: PASSWORD_RESET_MINUTES,
@@ -703,12 +743,13 @@ export async function requestPasswordReset(input: {
       });
       return {
         message: PASSWORD_RESET_GENERIC_MESSAGE,
+        sent: true,
         devResetUrl: process.env.NODE_ENV === "production" ? null : reset.resetUrl,
       };
     }
   }
 
-  return { message: PASSWORD_RESET_GENERIC_MESSAGE, devResetUrl: null };
+  return { message: PASSWORD_RESET_GENERIC_MESSAGE, devResetUrl: null, sent: false };
 }
 
 export async function resetPassword(input: {
@@ -726,53 +767,55 @@ export async function resetPassword(input: {
   validateResetPassword(input.newPassword);
 
   const tokenHash = hashPasswordResetToken(token);
-  const reset = await row<{
-    id: string;
-    user_id: string;
-    expires_at: string;
-    used_at: string | null;
-    email: string;
-    activo: number;
-  }>(
-    `SELECT
-       prt.id,
-       prt.user_id,
-       prt.expires_at,
-       prt.used_at,
-       u.email,
-       u.activo
-     FROM password_reset_tokens prt
-     JOIN users u ON u.id = prt.user_id
-     WHERE prt.token_hash = ?`,
-    tokenHash,
-  );
+  return transaction(async () => {
+    const reset = await row<{
+      id: string;
+      user_id: string;
+      expires_at: string;
+      used_at: string | null;
+      email: string;
+      activo: number;
+    }>(
+      `SELECT
+         prt.id,
+         prt.user_id,
+         prt.expires_at,
+         prt.used_at,
+         u.email,
+         u.activo
+       FROM password_reset_tokens prt
+       JOIN users u ON u.id = prt.user_id
+       WHERE prt.token_hash = ?`,
+      tokenHash,
+    );
 
-  if (!reset || reset.used_at || new Date(reset.expires_at).getTime() <= Date.now() || reset.activo !== 1) {
-    throw new Error("El enlace de recuperacion no es valido o ha caducado.");
-  }
+    if (!reset || reset.used_at || new Date(reset.expires_at).getTime() <= Date.now() || reset.activo !== 1) {
+      throw new Error("El enlace de recuperacion no es valido o ha caducado.");
+    }
 
-  const usedAt = nowIso();
-  await run(
-    `UPDATE users SET password_hash = ? WHERE id = ?`,
-    buildPasswordHash(input.newPassword),
-    reset.user_id,
-  );
-  await run(
-    `UPDATE password_reset_tokens SET used_at = ? WHERE id = ?`,
-    usedAt,
-    reset.id,
-  );
-  await invalidateSessionsForUser(reset.user_id);
-  await logAuditEvent({
-    userId: reset.user_id,
-    userEmail: reset.email,
-    action: "password_reset_completed",
-    entityType: "user",
-    entityId: reset.user_id,
-    summary: `Contrasena actualizada mediante recuperacion para ${reset.email}`,
+    const usedAt = nowIso();
+    await run(
+      `UPDATE users SET password_hash = ? WHERE id = ?`,
+      buildPasswordHash(input.newPassword),
+      reset.user_id,
+    );
+    await run(
+      `UPDATE password_reset_tokens SET used_at = ? WHERE id = ?`,
+      usedAt,
+      reset.id,
+    );
+    await invalidateSessionsForUser(reset.user_id);
+    await logAuditEvent({
+      userId: reset.user_id,
+      userEmail: reset.email,
+      action: "password_reset_completed",
+      entityType: "user",
+      entityId: reset.user_id,
+      summary: `Contrasena actualizada mediante recuperacion para ${reset.email}`,
+    });
+
+    return { message: "Contrasena actualizada. Ya puedes iniciar sesion." };
   });
-
-  return { message: "Contrasena actualizada. Ya puedes iniciar sesion." };
 }
 
 export async function createUserSession(userId: string) {
@@ -1037,6 +1080,7 @@ export function filterSnapshotByRole<T extends {
     products: canAccessModule(user, "productos")
       ? snapshot.products.map((product) => ({
           ...product,
+          precio_kg: canViewCosts(user) ? product.precio_kg : 0,
           pvp: canViewProductFinancials(user) ? product.pvp : 0,
           iva_porcentaje: canViewProductFinancials(user) ? product.iva_porcentaje : 0,
           coste_electricidad: canViewCosts(user) ? product.coste_electricidad : 0,

@@ -22,6 +22,7 @@ import {
   markPurchaseRequestPurchasedAction,
   rejectPurchaseRequestAction,
   requestPasswordResetAction,
+  sendAccessAction,
   restockFinishedProductAction,
   restockMaterialAction,
   retryOrderAction,
@@ -159,14 +160,6 @@ function invoiceStatusFilterLabel(status: string) {
 
 const clientVisibleRoleOptions = listRoles();
 
-function toPlainData<T>(value: T): T {
-  try {
-    return structuredClone(value);
-  } catch {
-    const serialized = JSON.stringify(value);
-    return (serialized ? JSON.parse(serialized) : value) as T;
-  }
-}
 
 type Snapshot = Awaited<ReturnType<typeof getAppSnapshot>>;
 type OrderView = Snapshot["orders"][number];
@@ -252,48 +245,6 @@ function StatusPill({
   );
 }
 
-function IntelligentAlertCard({
-  tone,
-  title,
-  description,
-  href,
-  actionLabel,
-}: {
-  tone: "critical" | "warning" | "info" | "success";
-  title: string;
-  description: string;
-  href?: string;
-  actionLabel?: string;
-}) {
-  const toneClass =
-    tone === "critical"
-      ? "smart-alert-card smart-alert-card--critical"
-      : tone === "warning"
-        ? "smart-alert-card smart-alert-card--warning"
-        : tone === "info"
-          ? "smart-alert-card smart-alert-card--info"
-          : "smart-alert-card smart-alert-card--success";
-  const toneLabel =
-    tone === "critical" ? "Critico" : tone === "warning" ? "Warning" : tone === "info" ? "Info" : "Todo en orden";
-
-  return (
-    <article className={toneClass}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <span className="smart-alert-badge">{toneLabel}</span>
-          <h4 className="mt-3 text-base font-semibold text-slate-950">{title}</h4>
-          <p className="mt-2 text-sm leading-6 text-[color:var(--muted-strong)]">{description}</p>
-        </div>
-        {href && actionLabel ? (
-          <Link href={href} className="smart-alert-link">
-            {actionLabel}
-          </Link>
-        ) : null}
-      </div>
-    </article>
-  );
-}
-
 function DashboardKpiCard({
   label,
   value,
@@ -326,20 +277,18 @@ function DashboardKpiCard({
 }
 
 function Section({
-  active,
   title,
   subtitle,
   children,
   compact = false,
 }: {
-  active: boolean;
   title: string;
   subtitle: string;
   children: ReactNode;
   compact?: boolean;
 }) {
   return (
-    <section aria-label={title} className={active ? "space-y-5" : "hidden"}>
+    <section aria-label={title} className="space-y-5">
       {subtitle && !compact ? (
         <div className="section-header section-header--context px-4 py-3">
           <p className="eyebrow">{subtitle}</p>
@@ -421,9 +370,9 @@ export default async function Home({
   }>;
 }) {
   const resolved = (await searchParams) ?? {};
-  const usersExist = await hasUsers();
+  const currentUser = await getCurrentUser();
 
-  if (!usersExist) {
+  if (!currentUser && !(await hasUsers())) {
     return (
       <main className="erp-shell">
         <section className="mx-auto max-w-xl panel p-8">
@@ -449,7 +398,7 @@ export default async function Home({
             <Field label="Email">
               <input name="email" type="email" className="input" placeholder="admin@eli-print-3d.local" required />
             </Field>
-            <Field label="Contrasena" hint="Minimo 8 caracteres">
+            <Field label="Contraseña" hint="Minimo 8 caracteres">
               <input name="password" type="password" className="input" required />
             </Field>
             <SubmitButton pendingText="Creando admin...">Crear admin inicial</SubmitButton>
@@ -459,7 +408,6 @@ export default async function Home({
     );
   }
 
-  const currentUser = await getCurrentUser();
   if (!currentUser) {
     const authMode = resolved.auth === "recover" ? "recover" : "login";
     const messageTone = resolved.tone === "error" ? "error" : resolved.tone === "warn" ? "warn" : "success";
@@ -490,7 +438,7 @@ export default async function Home({
           {authMode === "recover" ? (
             <>
               <p className="eyebrow">Acceso</p>
-              <h1 className="mt-3 text-3xl font-semibold tracking-[-0.04em] text-slate-950">Recuperar contrasena</h1>
+              <h1 className="mt-3 text-3xl font-semibold tracking-[-0.04em] text-slate-950">Recuperar contraseña</h1>
               <p className="mt-3 text-sm text-[color:var(--muted)]">
                 Escribe tu email y, si existe una cuenta activa, recibiras instrucciones para restablecer el acceso.
               </p>
@@ -507,7 +455,7 @@ export default async function Home({
           ) : (
             <>
               <p className="eyebrow">Acceso</p>
-              <h1 className="mt-3 text-3xl font-semibold tracking-[-0.04em] text-slate-950">Iniciar sesion</h1>
+              <h1 className="mt-3 text-3xl font-semibold tracking-[-0.04em] text-slate-950">Iniciar sesión</h1>
               <p className="mt-3 text-sm text-[color:var(--muted)]">
                 Entra con tu usuario para ver solo los modulos y acciones permitidos para tu rol.
               </p>
@@ -515,13 +463,13 @@ export default async function Home({
                 <Field label="Email">
                   <input name="email" type="email" className="input" required />
                 </Field>
-                <Field label="Contrasena">
+                <Field label="Contraseña">
                   <input name="password" type="password" className="input" required />
                 </Field>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <SubmitButton pendingText="Entrando...">Entrar</SubmitButton>
                   <Link href="/?auth=recover" className="text-sm font-semibold text-[color:var(--accent-strong)]">
-                    ¿Has olvidado tu contrasena?
+                    ¿Has olvidado tu contraseña?
                   </Link>
                 </div>
               </form>
@@ -537,7 +485,9 @@ export default async function Home({
     ? (resolved.section as (typeof sectionKeys)[number])
     : "dashboard";
   const section = visibleSections.includes(requestedSection) ? requestedSection : visibleSections[0];
-  const snapshot: Snapshot = filterSnapshotByRole(toPlainData(await getAppSnapshot()), currentUser);
+  const snapshot: Snapshot = filterSnapshotByRole(await getAppSnapshot(section,
+    section === "impresoras" ? !!resolved.impresoraId && visibleSections.includes("fabricacion")
+      : !!resolved.productoId && visibleSections.includes("pedidos")), currentUser);
   const {
     customers,
     materials,
@@ -573,7 +523,7 @@ export default async function Home({
   const canManagePayments = canPerformAction(currentUser, "collect_payment") || canPerformAction(currentUser, "register_payment");
   const canExportData = canPerformAction(currentUser, "export_data");
   const canEditFinishedInventory = canPerformAction(currentUser, "edit_finished_inventory");
-  const users = canManageUsers ? await listUsers() : [];
+  const users = canManageUsers && section === "usuarios" ? await listUsers() : [];
   const activeAdminUsersCount = users.filter((user) => user.role === "ADMIN" && user.activo === 1).length;
 
   const orderFilter = resolved.orderStatus ?? "ALL";
@@ -581,8 +531,8 @@ export default async function Home({
   const materialFilter = resolved.materialFilter ?? "ACTIVE";
   const productFilter = resolved.productFilter ?? "ACTIVE";
   const customerFilter = resolved.customerFilter ?? "ACTIVE";
-  const printerFilter = resolved.printerStatus ?? "ALL";
-  const printerActiveFilter = resolved.printerActiveFilter ?? "ACTIVE";
+  const printerFilter = resolved.printerStatus && Object.hasOwn(printerStatusLabels, resolved.printerStatus) ? resolved.printerStatus : "ALL";
+  const printerActiveFilter = resolved.printerActiveFilter === "INACTIVE" || resolved.printerActiveFilter === "ALL" ? resolved.printerActiveFilter : "ACTIVE";
   const movementFilter = resolved.movementInventory ?? "ALL";
   const invoiceFilter = resolved.invoiceStatus ?? "ALL";
   const focusedOrderCode = resolved.pedidoId?.trim() || null;
@@ -599,10 +549,7 @@ export default async function Home({
     resolved.origen === "cliente" || resolved.origen === "pedido" || resolved.origen === "factura"
       ? resolved.origen
       : null;
-  const printerFocusOrigin =
-    resolved.origen === "producto" || resolved.origen === "pedido" || resolved.origen === "fabricacion"
-      ? resolved.origen
-      : null;
+
   const orderFocusOrigin =
     resolved.origen === "cliente" || resolved.origen === "factura" || resolved.origen === "pago"
       ? resolved.origen
@@ -615,7 +562,7 @@ export default async function Home({
   const hasInvoiceDateFilter = Boolean(invoiceDateStart || invoiceDateEnd);
   const hasActiveInvoiceFilters = hasInvoiceStatusFilter || hasInvoiceDateFilter;
 
-  const filteredOrdersBase = orderFilter === "ALL" ? orders : orders.filter((order) => order.estado === orderFilter);
+  const filteredOrdersBase = orderFilter === "ALL" ? orders : orders.filter((order) => order.estado_derivado === orderFilter);
   const filteredOrders = prioritizeOrdersByFocus(filteredOrdersBase, focusedOrderCode);
   const focusedOrder = focusedOrderCode
     ? filteredOrders.find((order) => matchesOrderFocusCode(order, focusedOrderCode)) ?? null
@@ -623,7 +570,7 @@ export default async function Home({
   const filteredManufacturing =
     manufacturingFilter === "ALL"
       ? manufacturingOrders
-      : manufacturingOrders.filter((order) => order.estado === manufacturingFilter);
+      : manufacturingOrders.filter((order) => order.estado_derivado === manufacturingFilter);
   const filteredMaterials =
     materialFilter === "ACTIVE"
       ? materials.filter((material) => material.activo)
@@ -737,14 +684,11 @@ export default async function Home({
           .values(),
       ).sort((a, b) => a.impresoraCodigo.localeCompare(b.impresoraCodigo, "es"))
     : [];
+  const visiblePrinters = printers.filter(printer =>
+    printerActiveFilter === "ALL" || printer.activo === (printerActiveFilter === "ACTIVE"));
   const filteredPrintersByState =
     printerFilter === "ALL" ? printers : printers.filter((printer) => printer.estado === printerFilter);
-  const filteredPrinters =
-    printerActiveFilter === "ACTIVE"
-      ? filteredPrintersByState.filter((printer) => printer.activo || printer.codigo === focusedPrinterCode)
-      : printerActiveFilter === "INACTIVE"
-        ? filteredPrintersByState.filter((printer) => !printer.activo || printer.codigo === focusedPrinterCode)
-        : filteredPrintersByState;
+  const filteredPrinters = printerFilter === "ALL" ? visiblePrinters : visiblePrinters.filter(p => p.estado === printerFilter);
   const prioritizedPrinters = focusedPrinterCode
     ? [
         ...filteredPrinters.filter((printer) => printer.codigo === focusedPrinterCode),
@@ -843,7 +787,7 @@ export default async function Home({
   ].filter((segment): segment is string => Boolean(segment));
   const hasActivePrinterFilters = printerFilter !== "ALL" || printerActiveFilter !== "ALL";
   const activePrinterFilterSegments: string[] = [
-    hasActivePrinterFilters ? `estado: ${printerStatusLabels[printerFilter]}` : null,
+    printerFilter !== "ALL" ? `estado: ${printerStatusLabels[printerFilter]}` : null,
     printerActiveFilter === "ACTIVE" ? "visibles: activas" : printerActiveFilter === "INACTIVE" ? "visibles: archivadas" : null,
   ].filter((segment): segment is string => Boolean(segment));
   const hasActiveMovementFilters = movementFilter !== "ALL";
@@ -857,7 +801,7 @@ export default async function Home({
   ].filter((segment): segment is string => Boolean(segment));
   const readyToDeliver = orders.filter((order) => order.estado_derivado === "LISTO").length;
   const readyToInvoice = orders.filter((order) => order.estado_derivado === "ENTREGADO").length;
-  const busyPrinters = printers.filter((printer) => printer.estado === "IMPRIMIENDO").length;
+  const busyPrinters = activePrinters.filter((printer) => printer.estado === "IMPRIMIENDO").length;
   const maintenancePrinters = activePrinters.filter((printer) => printer.estado === "MANTENIMIENTO");
   const blockedOrders = orders.filter((order) => order.tiene_incidencia_stock);
   const blockedManufacturing = manufacturingOrders.filter((order) => order.tiene_incidencia_stock);
@@ -896,7 +840,7 @@ export default async function Home({
   const totalCollected = invoices.reduce((sum, invoice) => sum + invoice.total_pagado, 0);
   const totalOutstanding = invoices.reduce((sum, invoice) => sum + invoice.importe_pendiente, 0);
   const paidInvoicesCount = invoices.filter((invoice) => invoice.estado_pago_derivado === "PAGADA").length;
-  const activeOrdersCount = orders.filter((order) => order.estado_derivado !== "FACTURADO").length;
+  const activeOrdersCount = openOrders;
   const ordersInProductionCount = orders.filter((order) => order.estado_derivado === "EN_PRODUCCION").length;
   const deliveredOrdersCount = orders.filter((order) => order.estado_derivado === "ENTREGADO").length;
   const activeManufacturingCount = manufacturingOrders.filter((order) => order.estado_derivado === "EN_CURSO").length;
@@ -908,7 +852,7 @@ export default async function Home({
   );
   const hasMaterialCostData = activeMaterials.some((material) => material.precio_kg > 0);
   const productsById = new Map(products.map((product) => [product.id, product] as const));
-  const topProductsByUnits = Array.from(
+  const topProductsByUnits = section !== "dashboard" ? [] : Array.from(
     orders
       .filter((order) => order.estado_derivado !== "BORRADOR")
       .flatMap((order) => order.lineas)
@@ -934,7 +878,7 @@ export default async function Home({
     })
     .sort((a, b) => b.units - a.units || a.codigo.localeCompare(b.codigo))
     .slice(0, 5);
-  const topClientsByInvoiced = Array.from(
+  const topClientsByInvoiced = section !== "dashboard" ? [] : Array.from(
     invoices
       .reduce(
         (map, invoice) => {
@@ -951,7 +895,7 @@ export default async function Home({
   )
     .sort((a, b) => b.total - a.total || a.codigo.localeCompare(b.codigo))
     .slice(0, 5);
-  const topClientsByOrders = Array.from(
+  const topClientsByOrders = section !== "dashboard" ? [] : Array.from(
     orders
       .reduce(
         (map, order) => {
@@ -1064,7 +1008,7 @@ export default async function Home({
       ? [
           {
             tone: maintenancePrinters.length > 0 ? ("warning" as const) : ("info" as const),
-            title: "Estado de impresoras",
+            title: "Impresoras",
             description: `Capacidad activa monitorizada: ${printerPreview}.`,
             href: "/?section=impresoras",
             actionLabel: "Ver impresoras",
@@ -1079,7 +1023,7 @@ export default async function Home({
     "solicitudes-compra": pendingPurchaseRequests.length,
     "productos-terminados": finishedUnits,
     facturas: pendingInvoices,
-    impresoras: printers.filter((printer) => printer.estado !== "LIBRE").length,
+    impresoras: prioritizedPrinters.length,
     productos: products.length,
     materiales: materials.length,
     clientes: customers.length,
@@ -1106,7 +1050,7 @@ export default async function Home({
   const dashboardShortcuts = shortcuts.filter((shortcut) => shortcut.label !== "Nuevo pedido");
   const dashboardHeroMetrics = [
     { href: "/?section=productos-terminados", label: "Valor stock", value: currency(finishedStockValue) },
-    { href: "/?section=impresoras&printerActiveFilter=ACTIVE", label: "Impresoras", value: `${busyPrinters}/${printers.length}` },
+    { href: "/?section=impresoras&printerActiveFilter=ACTIVE", label: "Impresoras", value: `${busyPrinters}/${activePrinters.length}` },
     { href: "/?section=pedidos&orderStatus=ALL", label: "Pedidos abiertos", value: activeOrdersCount },
     { href: "/?section=facturas&invoiceStatus=ALL", label: "Facturas pendientes", value: pendingInvoices },
   ];
@@ -1131,6 +1075,13 @@ export default async function Home({
             <p className="erp-sidebar-subtitle">ERP operativo</p>
           </div>
           <nav className="erp-sidebar-nav">
+            <Link href="/tienda" className="erp-sidebar-link">Ver tienda</Link>
+            {visibleSections.includes("fabricacion") && <Link href="/gestion?tab=taller" className="erp-sidebar-link">Gestión de taller</Link>}
+            {canCreateOrders && <Link href="/gestion" className="erp-sidebar-link">Pedidos web</Link>}
+            {canViewCosts && <Link href="/gestion?tab=costes" className="erp-sidebar-link">Costes y sueldos</Link>}
+            {canRestockMaterials && <Link href="/gestion?tab=proveedores" className="erp-sidebar-link">Proveedores</Link>}
+            {visibleSections.includes("impresoras") && <Link href="/gestion?tab=agenda" className="erp-sidebar-link">Agenda y averías</Link>}
+            {canEditProductTechnical && <Link href="/gestion?tab=modelos" className="erp-sidebar-link">Modelos 3D</Link>}
             {visibleSections.map((key) => (
               <Link
                 key={key}
@@ -1138,7 +1089,7 @@ export default async function Home({
                 className={`erp-sidebar-link ${section === key ? "is-active" : ""}`}
               >
                 <span>{sectionLabels[key]}</span>
-                {sectionCounters[key] != null ? (
+                {section === key && sectionCounters[key] != null ? (
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                       section === key
@@ -1220,7 +1171,7 @@ export default async function Home({
               </div>
             </div>
           ) : null}
-          <Section active={section === "dashboard"} title="Resumen" subtitle="" compact>
+          {section === "dashboard" && <Section title="Resumen" subtitle="" compact>
             <div className="odoo-action-bar">
               {dashboardActionLinks.map((item) => (
                 <FilterLink key={item.href} href={item.href} label={item.label} active={false} count={item.count} />
@@ -1580,125 +1531,10 @@ export default async function Home({
                 </div>
               </div>
             </article>
-          </Section>
-          {false ? (
-          <Section active={section === "dashboard"} title="Resumen operativo" subtitle="Panel principal">
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              {[
-                { label: "Pedidos abiertos", value: openOrders, detail: "por cerrar" },
-                { label: "Pendientes de fabricar", value: pendingManufacturing, detail: "ordenes sin completar" },
-                { label: "Listos para entregar", value: readyToDeliver, detail: "puedes despacharlos hoy" },
-                { label: "Listos para facturar", value: readyToInvoice, detail: "entregados sin factura" },
-                { label: "Stock terminado", value: `${finishedUnits} uds`, detail: "listo para vender" },
-                {
-                  label: "Impresoras libres",
-                  value: printers.filter((printer) => printer.estado === "LIBRE").length,
-                  detail: `${printers.filter((printer) => printer.estado === "IMPRIMIENDO").length} imprimiendo`,
-                },
-                { label: "Materiales criticos", value: lowStockMaterials.length, detail: "bajo minimo" },
-                { label: "Facturas pendientes", value: pendingInvoices, detail: "cobro pendiente" },
-              ].map((metric) => (
-                <article key={String(metric.label)} className="metric-card p-5">
-                  <p className="text-sm text-[color:var(--muted)]">{metric.label}</p>
-                  <p className="mt-4 text-3xl font-semibold tracking-[-0.05em]">{metric.value}</p>
-                  <p className="mt-2 text-sm text-[color:var(--muted)]">{metric.detail}</p>
-                </article>
-              ))}
-            </div>
+          </Section>}
 
-            <div className="grid gap-4 xl:grid-cols-2">
-              <div className="panel p-6 xl:col-span-2">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="eyebrow">Alertas inteligentes</p>
-                    <h3 className="mt-3 text-xl font-semibold">Prioridades operativas de {BRAND_NAME}</h3>
-                  </div>
-                  <StatusPill
-                    label={smartAlerts.length === 0 ? "Todo en orden" : `${smartAlerts.length} alertas activas`}
-                    tone={smartAlerts.some((alert) => alert.tone === "critical") ? "danger" : smartAlerts.length > 0 ? "warn" : "success"}
-                  />
-                </div>
-                <div className="mt-5 grid gap-3 xl:grid-cols-2">
-                  {smartAlerts.length === 0 ? (
-                    <IntelligentAlertCard
-                      tone="success"
-                      title="Todo en orden"
-                      description="No hay incidencias activas en stock, pedidos, fabricacion, impresoras ni cobros pendientes fuera de la operativa normal."
-                    />
-                  ) : (
-                    smartAlerts.map((alert) => (
-                      <IntelligentAlertCard
-                        key={`${alert.tone}-${alert.title}`}
-                        tone={alert.tone}
-                        title={alert.title}
-                        description={alert.description}
-                        href={alert.href}
-                        actionLabel={alert.actionLabel}
-                      />
-                    ))
-                  )}
-                </div>
-              </div>
 
-              <div className="panel p-6">
-                <h3 className="text-xl font-semibold">Alertas de stock bajo</h3>
-                <div className="mt-4 space-y-3">
-                  {lowStockMaterials.length === 0 ? (
-                    <p className="rounded-2xl bg-white/70 px-4 py-4 text-sm text-[color:var(--muted)]">
-                      No hay alertas activas.
-                    </p>
-                  ) : (
-                    lowStockMaterials.map((material) => (
-                      <div key={material.id} className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-4">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div>
-                            <p className="font-semibold">
-                              {material.codigo} · {material.nombre} · {material.color}
-                            </p>
-                            <p className="mt-1 text-sm text-amber-800">
-                              Stock actual: {material.stock_actual_g} g · minimo: {material.stock_minimo_g} g
-                            </p>
-                          </div>
-                          <Link
-                            href={stockActionHref}
-                            className="rounded-full border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-800"
-                          >
-                            {stockActionLabel}
-                          </Link>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div className="panel p-6">
-                <h3 className="text-xl font-semibold">Hoy toca</h3>
-                <div className="mt-4 space-y-3">
-                  <Link href="/?section=pedidos&orderStatus=BORRADOR" className="block rounded-2xl border border-black/8 bg-white/80 px-4 py-4">
-                    <p className="text-sm font-semibold">Confirmar pedidos</p>
-                    <p className="mt-1 text-sm text-[color:var(--muted)]">
-                      {orders.filter((order) => order.estado === "BORRADOR").length} pendientes de validacion.
-                    </p>
-                  </Link>
-                  <Link href="/?section=fabricacion&manufacturingStatus=PENDIENTE" className="block rounded-2xl border border-black/8 bg-white/80 px-4 py-4">
-                    <p className="text-sm font-semibold">Arrancar fabricacion</p>
-                    <p className="mt-1 text-sm text-[color:var(--muted)]">
-                      {manufacturingOrders.filter((order) => order.estado === "PENDIENTE").length} ordenes pendientes.
-                    </p>
-                  </Link>
-                  <Link href="/?section=pedidos&orderStatus=LISTO" className="block rounded-2xl border border-black/8 bg-white/80 px-4 py-4">
-                    <p className="text-sm font-semibold">Preparar entregas</p>
-                    <p className="mt-1 text-sm text-[color:var(--muted)]">{readyToDeliver} pedidos listos para salida.</p>
-                  </Link>
-                </div>
-              </div>
-            </div>
-
-          </Section>
-          ) : null}
-
-          <Section active={section === "pedidos"} title="Pedidos" subtitle="Ventas y avance">
+          {section === "pedidos" && <Section title="Pedidos" subtitle="Ventas y avance">
             <div className="space-y-4">
               {!focusedOrderCode && canCreateOrders ? (
               <CreatePanel title="Nuevo pedido" description="Alta compacta. Abre solo cuando necesites crear un pedido.">
@@ -2193,9 +2029,9 @@ export default async function Home({
                 </div>
               </div>
             </div>
-          </Section>
+          </Section>}
 
-          <Section active={section === "fabricacion"} title="Ordenes de fabricacion" subtitle="Produccion">
+          {section === "fabricacion" && <Section title="Ordenes de fabricacion" subtitle="Produccion">
             <div className="manufacturing-module space-y-6">
             <div className="manufacturing-kpi-block">
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -2241,9 +2077,9 @@ export default async function Home({
               </div>
             </div>
             </div>
-          </Section>
+          </Section>}
 
-          <Section active={section === "solicitudes-compra"} title="Solicitudes de compra" subtitle="Reposicion controlada">
+          {section === "solicitudes-compra" && <Section title="Solicitudes de compra" subtitle="Reposicion controlada">
             <div className="space-y-4">
               {canCreatePurchaseRequests ? (
                 <CreatePanel title="Solicitar compra" description="Solicita reposicion sin registrar compras ni tocar stock.">
@@ -2403,9 +2239,9 @@ export default async function Home({
                 </div>
               </div>
             </div>
-          </Section>
+          </Section>}
 
-          <Section active={section === "stock"} title="Stock de materiales" subtitle="Inventario de materiales">
+          {section === "stock" && <Section title="Stock de materiales" subtitle="Inventario de materiales">
             <div className="space-y-4">
               {canRestockMaterials ? (
                 <CreatePanel title="Nueva reposicion" description="Registra una entrada de material con movimiento justificado y trazabilidad completa.">
@@ -2541,8 +2377,8 @@ export default async function Home({
                 </div>
               </div>
             </div>
-          </Section>
-          <Section active={section === "productos-terminados"} title="Productos terminados" subtitle="Inventario de salida">
+          </Section>}
+          {section === "productos-terminados" && <Section title="Productos terminados" subtitle="Inventario de salida">
             <div className="space-y-4">
               <CreatePanel title="Fabricar para stock" description="Accion principal para reponer inventario vendible sin crear pedidos ni facturas.">
               {canPerformAction(currentUser, "create_stock_manufacturing") ? <StockManufacturingForm
@@ -2668,9 +2504,9 @@ export default async function Home({
                 </div>
               </div>
             </div>
-          </Section>
+          </Section>}
 
-          <Section active={section === "facturas"} title="Facturas" subtitle="Cobro">
+          {section === "facturas" && <Section title="Facturas" subtitle="Cobro">
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
               {[
                 { label: "Facturado en rango", value: currency(rangedTotalInvoiced), detail: `${rangedInvoiceCount} facturas visibles` },
@@ -2778,12 +2614,12 @@ export default async function Home({
                 />
               </div>
             </div>
-          </Section>
+          </Section>}
 
-          <Section active={section === "impresoras"} title="Impresoras" subtitle="Capacidad de produccion">
+          {section === "impresoras" && <Section title="Impresoras" subtitle="Capacidad de produccion">
             <div className="space-y-4">
               {!focusedPrinterCode && canCreatePrinters ? (
-              <CreatePanel title="Nueva impresora" description="Alta compacta para registrar capacidad y coste solo cuando haga falta.">
+              <CreatePanel title="Nueva impresora" description="Registrar máquina">
               <form action={createPrinterAction} className="form-shell p-6 space-y-5">
                 <div>
                   <h3 className="text-xl font-semibold">Nueva impresora</h3>
@@ -2797,7 +2633,6 @@ export default async function Home({
                 <Field label="Estado inicial">
                   <select name="estado" className="input" defaultValue="LIBRE">
                   <option value="LIBRE">libre</option>
-                  <option value="IMPRIMIENDO">imprimiendo</option>
                   <option value="MANTENIMIENTO">mantenimiento</option>
                   </select>
                 </Field>
@@ -2822,7 +2657,7 @@ export default async function Home({
                   <div>
                     <h3 className="text-xl font-semibold">Estado de impresoras</h3>
                     <p className="mt-1 text-sm text-[color:var(--muted)]">
-                      Solo puede haber una orden activa por impresora. Las inactivas quedan fuera de nuevas asignaciones.
+                      {activePrinters.length - unavailablePrinters.length} libres · {busyPrinters} imprimiendo · {maintenancePrinters.length} en mantenimiento
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -2830,9 +2665,9 @@ export default async function Home({
                       <FilterLink
                         key={status}
                         href={`/?section=impresoras&printerStatus=${status}&printerActiveFilter=${printerActiveFilter}`}
-                        label={status === "ALL" ? "todas" : printerStatusLabels[status]}
+                        label={status === "ALL" ? "Cualquier estado" : printerStatusLabels[status]}
                         active={printerFilter === status}
-                        count={status === "ALL" ? printers.length : printers.filter((printer) => printer.estado === status).length}
+                        count={status === "ALL" ? visiblePrinters.length : visiblePrinters.filter((printer) => printer.estado === status).length}
                       />
                     ))}
                   </div>
@@ -2846,10 +2681,10 @@ export default async function Home({
                       active={printerActiveFilter === status}
                       count={
                         status === "ALL"
-                          ? printers.length
+                          ? filteredPrintersByState.length
                           : status === "ACTIVE"
-                            ? activePrinters.length
-                            : printers.filter((printer) => !printer.activo).length
+                            ? filteredPrintersByState.filter(p => p.activo).length
+                            : filteredPrintersByState.filter((printer) => !printer.activo).length
                       }
                     />
                   ))}
@@ -2869,7 +2704,7 @@ export default async function Home({
                         <h4 className="mt-2 text-[1.7rem] font-semibold tracking-[-0.04em] text-slate-950">{focusedPrinter.nombre}</h4>
                         <p className="mt-2 text-sm font-semibold text-sky-700">{focusedPrinter.codigo}</p>
                         <div className="mt-3 inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-800">
-                          Impresora abierta desde {printerFocusOrigin ?? "producto/pedido/fabricacion"}
+                          <Link href={`/?section=impresoras&printerActiveFilter=${printerActiveFilter}&printerStatus=${printerFilter}`}>Cerrar ficha</Link>
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-2">
@@ -2880,10 +2715,10 @@ export default async function Home({
                     <div className="odoo-record-grid">
                       <div className="odoo-field"><span className="odoo-field-label">Ubicacion</span><span className="odoo-field-value">{focusedPrinter.ubicacion || "-"}</span></div>
                       <div className="odoo-field"><span className="odoo-field-label">Horas acumuladas</span><span className="odoo-field-value">{focusedPrinter.horas_uso_acumuladas} h</span></div>
-                      <div className="odoo-field"><span className="odoo-field-label">Coste por hora</span><span className="odoo-field-value">{currency(focusedPrinter.coste_hora)}</span></div>
+                      {canViewCosts && <div className="odoo-field"><span className="odoo-field-label">Coste por hora</span><span className="odoo-field-value">{currency(focusedPrinter.coste_hora)}</span></div>}
                       <div className="odoo-field"><span className="odoo-field-label">Orden activa</span><span className="odoo-field-value">{focusedPrinter.orden_activa_codigo || "-"}</span></div>
                     </div>
-                    <div className="odoo-record-body">
+                    {visibleSections.includes("fabricacion") && <div className="odoo-record-body">
                       <div className="odoo-action-bar"><span className="eyebrow">Fabricaciones relacionadas</span></div>
                       <div className="table-wrap">
                         <table className="odoo-list-table">
@@ -2927,17 +2762,17 @@ export default async function Home({
                           </tbody>
                         </table>
                       </div>
-                    </div>
+                    </div>}
                   </article>
                 ) : null}
                 <div className="table-wrap table-scroll">
-                  <PrintersInlineTable printers={prioritizedPrinters} focusedPrinterCode={focusedPrinterCode} canManage={canEditPrinters} canViewCosts={canViewCosts} />
+                  <PrintersInlineTable canMaintain={canPerformAction(currentUser, "maintain_printer")} printers={prioritizedPrinters} focusedPrinterCode={focusedPrinterCode} canManage={canEditPrinters} canViewCosts={canViewCosts} />
                 </div>
               </div>
             </div>
-          </Section>
+          </Section>}
 
-          <Section active={section === "productos"} title="Productos" subtitle="Catalogo">
+          {section === "productos" && <Section title="Productos" subtitle="Catalogo">
             <div className="space-y-4">
               {!focusedProductCode && canCreateProducts ? (
               <CreatePanel title="Nuevo producto" description="Abre el alta solo cuando necesites crear una ficha nueva.">
@@ -3039,7 +2874,7 @@ export default async function Home({
                   </>
                 ) : (
                   <div className="rounded-2xl border border-sky-200 bg-sky-50/80 px-4 py-3 text-sm text-sky-800">
-                    El alta para OPERADOR crea solo la ficha tecnica. Los campos economicos quedan reservados para ADMIN o GESTOR_FINANCIERO.
+                    Los precios y costes se gestionan desde Administración y Finanzas.
                   </div>
                 )}
                 <label className="form-checkbox">
@@ -3233,9 +3068,9 @@ export default async function Home({
                 </div>
               </div>
             </div>
-          </Section>
+          </Section>}
 
-          <Section active={section === "materiales"} title="Materiales" subtitle="Filamentos y resinas">
+          {section === "materiales" && <Section title="Materiales" subtitle="Filamentos y resinas">
             <div className="space-y-4">
               {canCreateMaterials ? <CreatePanel title="Nuevo material" description="Formulario oculto por defecto para mantener la tabla principal despejada.">
               <form action={createMaterialAction} className="form-shell p-6 space-y-5">
@@ -3359,9 +3194,9 @@ export default async function Home({
                 </div>
               </div>
             </div>
-          </Section>
+          </Section>}
 
-          <Section active={section === "clientes"} title="Clientes" subtitle="Gestion">
+          {section === "clientes" && <Section title="Clientes" subtitle="Gestion">
             <div className="space-y-4">
               {!focusedCustomerCode && canPerformAction(currentUser, "create_customer") ? (
               <CreatePanel title="Nuevo cliente" description="Alta plegable para que la base de clientes ocupe casi todo el ancho.">
@@ -3621,9 +3456,9 @@ export default async function Home({
                   </div>
                 </div>
               </div>
-            </Section>
+            </Section>}
 
-          <Section active={section === "movimientos"} title="Movimientos de inventario" subtitle="Trazabilidad">
+          {section === "movimientos" && <Section title="Movimientos de inventario" subtitle="Trazabilidad">
             <div className="panel p-6">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -3686,16 +3521,33 @@ export default async function Home({
                 </table>
               </div>
             </div>
-          </Section>
+          </Section>}
 
-          <Section active={section === "usuarios"} title="Usuarios" subtitle="Acceso y seguridad">
-            <div className="grid gap-4 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
-              <CreatePanel title="Alta de usuario" description="Configura acceso interno por rol sin tocar los flujos actuales del ERP.">
+          {section === "usuarios" && <Section title="Usuarios" subtitle="Acceso y seguridad">
+            <div className="grid gap-4">
+              <details className="panel space-y-4 p-5">
+                <summary className="cursor-pointer font-semibold">Invitar al equipo por puesto</summary>
+                <p>Direcciones propuestas, sin verificar. Confirma la titularidad antes de dar acceso. El administrador actual se mantiene.</p>
+                {([["JEFE_TALLER","eli3dtaller"],["OPERADOR","eli3dproduccion"],["TECNICO","eli3dtecnico"],["DISENADOR","eli3ddiseno"],["GESTOR_FINANCIERO","eli3dfinanzas"],["ADMIN","eli3dadmin"]] as const).map(([role, alias]) =>
+                  <form key={role} action={createUserAction} className="grid gap-3 border-t pt-4 md:grid-cols-2">
+                    <input type="hidden" name="role" value={role}/>
+                    <input type="hidden" name="nombre" value={getRoleLabel(role)}/>
+                    <input type="hidden" name="activo" value="on"/>
+                    <Field label={getRoleLabel(role)}>
+                      <input className="input" type="email" name="email" required placeholder={alias+"@gmail.com"}/>
+                    </Field>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label><input type="checkbox" required/> He verificado el correo y el puesto</label>
+                      <button className="btn-primary" type="submit">Invitar {role==="ADMIN" ? "con acceso total" : ""}</button>
+                    </div>
+                  </form>)}
+              </details>
+              <CreatePanel title="Alta de usuario" description="Configura el acceso por rol.">
                 <form action={createUserAction} className="form-shell space-y-5 p-6">
                   <div>
                     <h3 className="text-xl font-semibold">Nuevo usuario</h3>
                     <p className="mt-2 text-sm text-[color:var(--muted)]">
-                      Los roles internos ya aplican permisos tanto en interfaz como en server actions. El rol cliente queda preparado para la siguiente fase.
+                      Técnico gestiona el mantenimiento de impresoras. Diseñador edita fichas técnicas. Operador gestiona la producción.
                     </p>
                   </div>
                   <div className="form-grid-2">
@@ -3707,8 +3559,8 @@ export default async function Home({
                     </Field>
                   </div>
                   <div className="form-grid-2">
-                    <Field label="Contrasena">
-                      <input name="password" type="password" placeholder="Minimo 8 caracteres" className="input" />
+                    <Field label="Contraseña">
+                      <input name="password" type="password" autoComplete="new-password" placeholder="Vacía para invitar por email" className="input" />
                     </Field>
                     <Field label="Rol">
                       <select name="role" className="input" defaultValue="OPERADOR">
@@ -3734,6 +3586,7 @@ export default async function Home({
                     <input type="checkbox" name="activo" defaultChecked className="h-4 w-4 rounded border-black/20" />
                     Usuario activo desde el alta
                   </label>
+                  <p>Deja la contraseña vacía para que el usuario activo reciba un enlace de acceso de 45 minutos.</p>
                   <SubmitButton pendingText="Creando usuario...">Crear usuario</SubmitButton>
                 </form>
               </CreatePanel>
@@ -3776,6 +3629,10 @@ export default async function Home({
                           <Fragment key={user.id}>
                             <tr>
                               <td className="align-top">
+                                {user.activo === 1 && <form action={sendAccessAction}>
+                                  <input type="hidden" name="id" value={user.id}/>
+                                  <SubmitButton variant="secondary" pendingText="Enviando…">Enviar acceso</SubmitButton>
+                                </form>}
                                 <details className="w-full min-w-0 rounded-2xl border border-black/8 bg-white/80 p-3">
                                   <summary className="cursor-pointer text-sm font-semibold text-slate-800">
                                     Editar
@@ -3807,8 +3664,8 @@ export default async function Home({
                                         ))}
                                       </select>
                                     </Field>
-                                    <Field label="Nueva contrasena" hint="Si lo dejas vacio, se conserva la actual.">
-                                      <input name="password" type="password" placeholder="Nueva contrasena opcional" className="input" />
+                                    <Field label="Nueva contraseña" hint="Si lo dejas vacio, se conserva la actual.">
+                                      <input name="password" type="password" placeholder="Nueva contraseña opcional" className="input" />
                                     </Field>
                                     <label className="inline-flex items-center gap-3 text-sm text-[color:var(--muted-strong)]">
                                       <input type="checkbox" name="activo" defaultChecked={user.activo === 1} className="h-4 w-4 rounded border-black/20" />
@@ -3847,7 +3704,7 @@ export default async function Home({
                 </div>
               </div>
             </div>
-          </Section>
+          </Section>}
         </div>
       </div>
     </main>

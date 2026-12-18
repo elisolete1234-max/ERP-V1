@@ -1,0 +1,64 @@
+.office {
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+.office h2 {
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+.office a,
+.office summary {
+  color: #1353b9;
+  font-weight: 600;
+  cursor: pointer;
+}
+.office article {
+  padding: 1rem;
+  background: white;
+  border: 1px solid #dfe5ec;
+  border-radius: 8px;
+  display: grid;
+  gap: 0.65rem;
+}
+.office form {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-block: 0.6rem;
+}
+.office label {
+  display: grid;
+  gap: 5px;
+  font-weight: 550;
+  font-size: 0.85rem;
+  max-width: 100%;
+  flex: 1 1 170px;
+}
+.office input,
+.office select {
+  min-width: 0;
+  width: 100%;
+  font-weight: 400;
+  border: 1px solid #b6c3d2;
+  border-radius: 6px;
+  padding: 0.6rem;
+  background: white;
+  min-height: 43px;
+}
+.office button {
+  cursor: pointer;
+  background: #1556c5;
+  color: white;
+  padding: 0.65rem 0.95rem;
+  border-radius: 6px;
+  min-height: 43px;
+  width: auto;
+}
+.office button:hover {
+  background: #123d87;
+}
+.office button[value="DESCARTADA"] {
+  color: #a41640;
+  background: #fff0f3;
+}

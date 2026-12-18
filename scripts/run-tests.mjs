@@ -28,18 +28,6 @@ function run(command, args) {
   return result;
 }
 
-function isNodeTestFileFalseNegative(output) {
-  const mentionsFileLevelFailure =
-    output.includes("test at .test-dist\\tests\\erp-flow.test.js:1:1") &&
-    output.includes("'test failed'");
-  const hasNoAssertionDetails =
-    !output.includes("AssertionError") &&
-    !output.includes("ERR_ASSERTION");
-  const hasVisiblePassingSubtests = /pass\s+\d+/i.test(output);
-
-  return mentionsFileLevelFailure && hasNoAssertionDetails && hasVisiblePassingSubtests;
-}
-
 const tscResult = run(process.execPath, [
   path.join(process.cwd(), "node_modules", "typescript", "bin", "tsc"),
   "-p",
@@ -50,20 +38,29 @@ if (typeof tscResult.status === "number" && tscResult.status !== 0) {
   process.exit(tscResult.status);
 }
 
-const testResult = run(process.execPath, [
-  "--require",
-  path.join(process.cwd(), ".test-dist", "tests", "register-path-alias.js"),
-  "--test",
-  "--test-concurrency=1",
-  ".test-dist/tests/erp-flow.test.js",
-]);
-
-const combinedOutput = `${testResult.stdout ?? ""}\n${testResult.stderr ?? ""}`;
-
-if (typeof testResult.status === "number" && testResult.status !== 0) {
-  if (isNodeTestFileFalseNegative(combinedOutput)) {
-    process.exit(0);
+process.env.ELI_TEST_DATABASE = "1";
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith("SMTP_")) delete process.env[key];
+}
+// Bound native SQLite process lifetime on Windows, partitioning by test title.
+const groups = process.platform === "win32"
+  ? [["--test-name-pattern=^[a-d]"], ["--test-name-pattern=^[e-h]"],
+     ["--test-name-pattern=^[i-o]"], ["--test-name-pattern=^[p-s]"],
+     ["--test-skip-pattern=^[a-s]"]]
+  : [[]];
+for (const group of groups) {
+  const result = run(process.execPath, [
+    "--require",
+    path.join(process.cwd(), ".test-dist", "tests", "register-path-alias.js"),
+    "--test",
+    ...group,
+    "--test-isolation=none",
+    "--max-old-space-size=2048",
+    "--max-semi-space-size=64",
+    ".test-dist/tests/erp-flow.test.js",
+  ]);
+  if (result.status !== 0) {
+    console.error("Node test process stopped", result.status, result.signal);
+    process.exit(result.status ?? 1);
   }
-
-  process.exit(testResult.status);
 }

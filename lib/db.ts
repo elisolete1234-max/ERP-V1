@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -27,8 +28,7 @@ const transactionStorage = new AsyncLocalStorage<DbExecutor>();
 function getProjectDatabaseFile() {
   const dataDir = path.join(process.cwd(), "data");
   mkdirSync(dataDir, { recursive: true });
-  const isNodeTestRunner = process.argv.some((arg) => arg === "--test" || arg.startsWith("--test-"));
-  return path.join(dataDir, isNodeTestRunner ? "fabriq-erp.test.db" : "fabriq-erp.db");
+  return path.join(dataDir, "fabriq-erp.db");
 }
 
 function isRemoteDatabaseConfigured() {
@@ -71,6 +71,9 @@ function getDatabaseUrl() {
 }
 
 function createDatabaseClient() {
+  if (process.env.NODE_TEST_CONTEXT || process.env.ELI_TEST_DATABASE === "1") {
+    return createClient({ url: pathToFileURL(path.join(tmpdir(), `eli-test-${randomUUID()}.db`)).href, intMode: "number" });
+  }
   const remoteConfig = getRemoteDatabaseConfig();
   const url = remoteConfig?.url ?? getDatabaseUrl();
   const authToken = remoteConfig?.authToken;
@@ -356,6 +359,15 @@ async function migrateDatabase() {
   await backfillCodes("stock_movements", "MOV-", "fecha ASC");
   await backfillCodes("invoices", "FAC-", "fecha ASC");
   await ensureMaterialMovementBaselines();
+}
+
+async function backupLocalDatabase() {
+  if (isRemoteDatabaseConfigured() || process.env.NODE_TEST_CONTEXT || process.env.ELI_TEST_DATABASE === "1" || process.env.VERCEL) return;
+  const dir = path.join(process.cwd(), "backups");
+  const file = path.join(dir, "eli-" + new Date().toISOString().slice(0,10) + ".db");
+  if (existsSync(file)) return;
+  mkdirSync(dir, {recursive:true});
+  await db.execute("VACUUM INTO ?", [file]);
 }
 
 async function createSchema() {
@@ -674,6 +686,27 @@ async function createSchema() {
       FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE SET NULL
     );
 
+    CREATE TABLE IF NOT EXISTS store_requests (
+      request_id TEXT PRIMARY KEY REFERENCES public_quote_requests(id) ON DELETE CASCADE,
+      items TEXT NOT NULL,
+      order_id TEXT UNIQUE REFERENCES orders(id)
+    );
+    CREATE TABLE IF NOT EXISTS staff_costs (
+      employee TEXT NOT NULL, month TEXT NOT NULL, gross REAL NOT NULL, extra REAL NOT NULL,
+      hours REAL NOT NULL, PRIMARY KEY(employee, month)
+    );
+    CREATE TABLE IF NOT EXISTS workshop_events (
+      id TEXT PRIMARY KEY, printer_id TEXT REFERENCES printers(id), kind TEXT NOT NULL,
+      start_at TEXT NOT NULL, end_at TEXT NOT NULL, description TEXT NOT NULL,
+      closed_at TEXT, production_id TEXT REFERENCES manufacturing_orders(id)
+    );
+    CREATE TABLE IF NOT EXISTS suppliers (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, contact TEXT NOT NULL, notes TEXT
+    );
+    CREATE TABLE IF NOT EXISTS workshop_files (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, product_id TEXT REFERENCES products(id),
+      mime TEXT NOT NULL, content BLOB NOT NULL, created_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS public_quote_requests (
       id TEXT PRIMARY KEY,
       nombre TEXT NOT NULL,
@@ -703,6 +736,7 @@ async function createSchema() {
   await backfillCodes("printers", "IMP-", "rowid ASC");
   await backfillCodes("inventory_movements", "MIV-", "fecha ASC");
   await backfillCodes("invoice_payments", "PAG-", "fecha_pago ASC");
+  await backupLocalDatabase().catch(() => console.error("No se pudo completar la copia local."));
 }
 
 export async function ensureDatabaseReady() {
@@ -766,6 +800,7 @@ function createTransactionExecutor(transactionHandle: Transaction): DbExecutor {
 }
 
 export async function transaction<T>(task: () => Promise<T>) {
+  if (transactionStorage.getStore()) return task();
   await ensureDatabaseReady();
   const transactionHandle = await db.transaction("write");
   const executor = createTransactionExecutor(transactionHandle);

@@ -1,6 +1,6 @@
 {
   "name": "web",
-  "version": "5.0.0",
+  "version": "6.0.0",
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
@@ -22,13 +22,16 @@
     "@libsql/client": "^0.17.2",
     "@types/pdfkit": "^0.17.6",
     "next": "16.2.3",
+    "nodemailer": "^10.6.7",
     "pdfkit": "^0.18.0",
     "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "react-dom": "19.2.4",
+    "sharp": "^0.34.5"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

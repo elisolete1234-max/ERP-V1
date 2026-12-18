@@ -155,7 +155,7 @@ export function ProductImageFields({
     <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
       <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[color:var(--muted)]">Imagenes del producto</p>
       <p className="mt-2 text-xs leading-5 text-[color:var(--muted)]">
-        Guarda las imagenes en public/products/ y escribe aqui la ruta, por ejemplo /products/figura.jpg
+        Las fotos son públicas. Usa JPG, PNG o WebP.
       </p>
       <div className="mt-3 grid gap-4">
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">

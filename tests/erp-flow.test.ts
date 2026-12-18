@@ -1,9 +1,14 @@
-import test, { beforeEach } from "node:test";
+import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createOrderAction, updateProductAction } from "../app/actions";
 import { buildCsvFilename, formatCsvDateTime, formatCsvMoney, serializeCsv } from "../lib/csv";
 import { formatMaterialDisplay } from "../lib/display-format";
-import { row, rows, run } from "../lib/db";
+import nodemailer from "nodemailer";
+import {sendPasswordResetEmail} from "../lib/email";
+import { createPublicQuoteRequest, getPublicStoreProducts } from "../lib/public-site";
+import { convertRequest, labor, schedule } from "../lib/workshop";
+import { net } from "../lib/pricing";
+import { db, row, rows, run } from "../lib/db";
 import {
   deriveInvoiceStatus,
   deriveManufacturingStatus,
@@ -16,6 +21,7 @@ import {
   authenticateUser,
   canPerformAction,
   createInitialAdmin,
+  inviteUser,
   createUserRecord,
   filterSnapshotByRole,
   getVisibleSections,
@@ -61,6 +67,7 @@ import {
   setCustomerActiveState,
   setMaterialActiveState,
   setPrinterActiveState,
+  setPrinterMaintenance,
   setProductActiveState,
   startManufacturingOrder,
   updateManufacturingOrderRecord,
@@ -239,6 +246,121 @@ async function setupPermissionsFixture() {
 
   return { operator, financial, admin, client, firstInvoiceId: firstInvoice.id, customerRows };
 }
+
+test("mantenimiento solo cambia el estado de una impresora activa y libre", async () => {
+  const tech = buildUser("TECNICO");
+  assert.deepEqual(getVisibleSections(tech), ["impresoras"]);
+  assert.ok(canPerformAction(tech, "maintain_printer"));
+  assert.ok(!canPerformAction(tech, "edit_printer"));
+  assert.ok(!canPerformAction(tech, "manage_users"));
+  await createPrinterRecord({ nombre: "Prueba", costeHora: 7 });
+  const printer = (await getAppSnapshot("impresoras")).printers[0];
+  await setPrinterMaintenance(printer.id, "MANTENIMIENTO");
+  const view = await getAppSnapshot("impresoras");
+  assert.equal(view.printers[0].estado, "MANTENIMIENTO");
+  assert.equal(view.printers[0].coste_hora, 7);
+  assert.equal(filterSnapshotByRole(view, tech).printers[0].coste_hora, 0);
+  await assert.rejects(setPrinterMaintenance(printer.id, "IMPRIMIENDO"));
+  await setPrinterMaintenance(printer.id, "LIBRE");
+  await setPrinterActiveState(printer.id, false);
+  await assert.rejects(setPrinterMaintenance(printer.id, "MANTENIMIENTO"));
+  await assert.rejects(createPrinterRecord({ nombre: "Inválida", estado: "IMPRIMIENDO" }));
+});
+
+test("diseño solo edita fichas técnicas y no recibe precios ni costes", async () => {
+  const designer = buildUser("DISENADOR");
+  assert.deepEqual(getVisibleSections(designer), ["productos", "materiales"]);
+  const { productId } = await setupSingleProductFixture();
+  await withMockUser(designer, () => updateProductRecord({ id: productId, nombre: "Nuevo diseño" }));
+  await assert.rejects(withMockUser(designer, () => updateProductRecord({ id: productId, pvp: 77 })));
+  const view = filterSnapshotByRole(await getAppSnapshot("productos"), designer);
+  assert.equal(view.products[0].nombre, "Nuevo diseño");
+  assert.equal(view.products[0].precio_kg, 0);
+  assert.equal(view.products[0].pvp, 0);
+  assert.equal(view.materials[0].precio_kg, 0);
+});
+
+test("las vistas parciales conservan pedidos y facturas sin cargar otros módulos", async () => {
+  await setupPermissionsFixture();
+  const full = await getAppSnapshot();
+  const printers = await getAppSnapshot("impresoras");
+  assert.deepEqual(printers.printers, full.printers);
+  assert.deepEqual(printers.orders, []);
+  assert.deepEqual(printers.manufacturingOrders, []);
+  assert.deepEqual((await getAppSnapshot("impresoras", true)).manufacturingOrders, full.manufacturingOrders);
+  assert.deepEqual((await getAppSnapshot("pedidos")).orders, full.orders);
+  assert.deepEqual((await getAppSnapshot("facturas")).invoices, full.invoices);
+});
+
+test("tienda: catálogo público, protección de precio, IVA y conversión única", async () => {
+  const { productId } = await setupSingleProductFixture({ pvp: 12.1, ivaPercentage: 21 });
+  assert.equal((await getPublicStoreProducts()).length, 0);
+  await run("UPDATE products SET visible_en_tienda=1, descripcion='privado' WHERE id=?", productId);
+  const [product] = await getPublicStoreProducts();
+  assert.equal(net(product.pvp,product.iva), 10);
+  assert.notEqual(product.descripcionPublica, "privado");
+  assert.ok(!("coste_mano_obra" in product));
+  const contact={nombre:"Tienda", email:"pedido@example.test", mensaje:"Color verde"};
+  const item={id:productId,price:12.1,quantity:2,iva:21};
+  await assert.rejects(createPublicQuoteRequest({...contact,cart:JSON.stringify([{...item,price:1}])}));
+  const request=await createPublicQuoteRequest({...contact,cart:JSON.stringify([item])});
+  await assert.rejects(withMockUser(buildUser("DISENADOR"),()=>convertRequest(request,"new")));
+  const admin=await createInitialAdmin({nombre:"Admin",email:"admin@example.test",password:"Ejemplo123"});
+  const actor=buildUser("ADMIN",admin);
+  const id=await withMockUser(actor,()=>convertRequest(request,"new"));
+  const order=await row<{total:number;iva:number;estado:string}>("SELECT total,iva,estado FROM orders WHERE id=?",id);
+  assert.equal(order.total,24.2);
+  assert.equal(order.iva,4.2);
+  assert.equal(order.estado,"BORRADOR");
+  await assert.rejects(withMockUser(actor,()=>convertRequest(request,"new")));
+});
+
+test("solo administración invita al responsable de taller sin acceso financiero", async () => {
+  const admin = await createInitialAdmin({nombre:"Admin",email:"admin@example.test",password:"Ejemplo123"});
+  const input = {nombre:"Taller", email:"taller@example.test", role:"JEFE_TALLER" as const};
+  await assert.rejects(withMockUser(buildUser("OPERADOR"), () => inviteUser(input)));
+  const result = await withMockUser(buildUser("ADMIN",admin), () => inviteUser(input));
+  assert.equal(result.message,"Enlace enviado por correo.");
+  const invited = await row<{role:AppRole}>(
+    "SELECT u.role FROM users u JOIN password_reset_tokens t ON t.user_id=u.id WHERE u.email=? AND u.activo=1 AND t.used_at IS NULL",input.email);
+  assert.equal(invited?.role,input.role);
+  const user = buildUser(input.role);
+  assert.ok(canPerformAction(user,"edit_manufacturing"));
+  assert.ok(canPerformAction(user,"maintain_printer"));
+  assert.ok(!canPerformAction(user,"manage_users"));
+  assert.ok(!canPerformAction(user,"view_costs"));
+});
+
+test("agenda evita solapamientos, permite turnos consecutivos y protege mantenimiento", async()=>{
+  await createPrinterRecord({nombre:"Taller"});
+  const printer=(await getAppSnapshot("impresoras")).printers[0];
+  const book=(role:AppRole,hour:number)=>withMockUser(buildUser(role),()=>schedule(printer.id,"Mantenimiento","2026-12-01T"+hour+":00","2026-12-01T"+(hour+1)+":00","Revisión",""));
+  await assert.rejects(book("DISENADOR",10));
+  await book("TECNICO",10);
+  await assert.rejects(book("TECNICO",10));
+  await book("TECNICO",11);
+});
+
+test("coste laboral y filamento conservan precisión hasta el importe final",()=>{
+  assert.equal(labor(1800,600,160,20),5);
+  assert.throws(()=>labor(1800,0,0,20));
+  assert.equal(calculateMaterialCost({gramsPerUnit:100,quantity:2,materialPricePerKg:22.5}).filamentCost,4.5);
+});
+
+test("envío de recuperación con remitente comercial y caducidad",async t=>{
+  const previous={...process.env};
+  t.after(()=>{process.env=previous});
+  process.env.SMTP_HOST="smtp.example.test";
+  process.env.SMTP_FROM="Eli Print 3D <noreply@example.test>";
+  const transport=nodemailer.createTransport({jsonTransport:true});
+  const send=t.mock.method(transport,"sendMail");
+  t.mock.method(nodemailer,"createTransport",()=>transport);
+  await sendPasswordResetEmail({to:"test@example.test",resetUrl:"https://example.test/reset-password?token=sample",expiresMinutes:45});
+  assert.equal(send.mock.calls.length,1);
+  assert.match(String(send.mock.calls[0].arguments[0].text),/45 minutos/);
+});
+
+after(() => db.close());
 
 beforeEach(async () => {
   await resetDatabase();
@@ -1163,8 +1285,8 @@ test("calcula coste de filamento correctamente con precio por kilo", () => {
   });
 
   assert.equal(result.gramsUsed, 375);
-  assert.equal(result.pricePerGram, 0.02);
-  assert.equal(result.filamentCost, 7.5);
+  assert.equal(result.pricePerGram, 0.024);
+  assert.equal(result.filamentCost, 9);
 });
 
 test("calcula coste total, coste unitario, beneficio y margen con electricidad, maquina y postprocesado", () => {
