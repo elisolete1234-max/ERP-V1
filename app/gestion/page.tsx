@@ -211,20 +211,18 @@ async function Inbox() {
 }
 
 async function Costs({ month }: { month: string }) {
-  const staff = await rows<{
-    employee: string;
-    gross: number;
-    extra: number;
-    hours: number;
-  }>(
-    "SELECT employee,gross,extra,hours FROM staff_costs WHERE month=? ORDER BY employee",
-    month,
-  );
-  const { products } = await getAppSnapshot("productos");
-  const totals = await row<{ sales: number; cost: number }>(
-    `SELECT COALESCE(SUM(i.total-i.iva),0) sales,COALESCE(SUM(o.coste_total_pedido),0) cost FROM invoices i JOIN orders o ON o.id=i.pedido_id WHERE substr(i.fecha,1,7)=?`,
-    month,
-  );
+  const [staff, { products }, totals] = await Promise.all([
+    rows<{ employee: string; gross: number; extra: number; hours: number }>(
+      "SELECT employee,gross,extra,hours FROM staff_costs WHERE month=? ORDER BY employee",
+      month,
+    ),
+    getAppSnapshot("productos"),
+    row<{ sales: number; cost: number }>(
+      `SELECT COALESCE(SUM(i.total-i.iva),0) sales,COALESCE(SUM(o.coste_total_pedido),0) cost FROM invoices i JOIN orders o ON o.id=i.pedido_id WHERE substr(i.fecha,1,7)=?`,
+      month,
+    ),
+  ]);
+  const activeProducts = products.filter((p) => p.activo);
   const salaries = staff.reduce((n, r) => n + r.gross + r.extra, 0);
   return (
     <>
@@ -304,9 +302,7 @@ async function Costs({ month }: { month: string }) {
                 Producto
                 <select name="product" required>
                   <option value="">Seleccionar</option>
-                  {products
-                    .filter((p) => p.activo)
-                    .map((p) => (
+                  {activeProducts.map((p) => (
                       <option value={p.id} key={p.id}>
                         {p.nombre} · actual {euros(p.coste_mano_obra)}
                       </option>

@@ -155,13 +155,14 @@ export async function schedule(
       throw new Error("Revisa la orden.");
     if (
       await row(
-        "SELECT id FROM workshop_events WHERE printer_id=? AND start_at<? AND end_at>? AND closed_at IS NULL",
+        "SELECT id FROM workshop_events WHERE (printer_id=? OR production_id=?) AND start_at<? AND end_at>? AND closed_at IS NULL",
         printer,
+        kind === "Producción" ? production : null,
         end,
         start,
       )
     )
-      throw new Error("Horario ocupado.");
+      throw new Error("Horario ocupado. Revisa la impresora y la orden de fabricación.");
     await run(
       "INSERT INTO workshop_events(id,printer_id,kind,start_at,end_at,description,production_id) VALUES(?,?,?,?,?,?,?)",
       randomUUID(),

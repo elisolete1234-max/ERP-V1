@@ -22,6 +22,7 @@ import {
   canPerformAction,
   createInitialAdmin,
   inviteUser,
+  sendAccessLink,
   createUserRecord,
   filterSnapshotByRole,
   getVisibleSections,
@@ -315,12 +316,32 @@ test("tienda: catálogo público, protección de precio, IVA y conversión únic
   await assert.rejects(withMockUser(actor,()=>convertRequest(request,"new")));
 });
 
-test("solo administración invita al responsable de taller sin acceso financiero", async () => {
+test("solo administración invita al responsable de taller sin acceso financiero", async t => {
+  const previous = {...process.env};
+  t.after(() => { process.env = previous; });
+  process.env.SMTP_HOST = "smtp.example.test";
+  process.env.SMTP_FROM = "Eli Print 3D <noreply@example.test>";
+  const transport = nodemailer.createTransport({jsonTransport:true});
+  const send = t.mock.method(transport, "sendMail");
+  t.mock.method(nodemailer, "createTransport", () => transport);
   const admin = await createInitialAdmin({nombre:"Admin",email:"admin@example.test",password:"Ejemplo123"});
   const input = {nombre:"Taller", email:"taller@example.test", role:"JEFE_TALLER" as const};
-  await assert.rejects(withMockUser(buildUser("OPERADOR"), () => inviteUser(input)));
+  const restricted: AppRole[] = ["OPERADOR","TECNICO","DISENADOR","GESTOR_FINANCIERO","JEFE_TALLER","CLIENTE"];
+  for (const role of restricted) {
+    const actor = buildUser(role);
+    assert.equal(canPerformAction(actor,"manage_users"),false);
+    await assert.rejects(withMockUser(actor, () => inviteUser(input)));
+    await assert.rejects(withMockUser(actor, () => sendAccessLink(admin.id)));
+  }
+  assert.equal(send.mock.calls.length,0);
   const result = await withMockUser(buildUser("ADMIN",admin), () => inviteUser(input));
   assert.equal(result.message,"Enlace enviado por correo.");
+  assert.equal(send.mock.calls.length,1);
+  const mail = send.mock.calls[0].arguments[0];
+  assert.equal(mail.to,input.email);
+  assert.match(String(mail.subject),/Activar acceso · Responsable de taller/);
+  assert.match(String(mail.text),/reset-password\?token=\S+/);
+  assert.match(String(mail.text),/45 minutos y es de un solo uso/);
   const invited = await row<{role:AppRole}>(
     "SELECT u.role FROM users u JOIN password_reset_tokens t ON t.user_id=u.id WHERE u.email=? AND u.activo=1 AND t.used_at IS NULL",input.email);
   assert.equal(invited?.role,input.role);
@@ -329,6 +350,19 @@ test("solo administración invita al responsable de taller sin acceso financiero
   assert.ok(canPerformAction(user,"maintain_printer"));
   assert.ok(!canPerformAction(user,"manage_users"));
   assert.ok(!canPerformAction(user,"view_costs"));
+});
+
+test("agenda evita reservar la misma orden en dos impresoras a la vez", async () => {
+  const { productId, materialId } = await setupSingleProductFixture({ materialStock: 1200 });
+  const { manufacturingId } = await createStockManufacturingOrder({ productId, materialId, quantity: 1 });
+  await createPrinterRecord({ nombre: "Turno A" });
+  await createPrinterRecord({ nombre: "Turno B" });
+  const [a,b] = (await getAppSnapshot("impresoras")).printers;
+  const book = (printer: string, hour: number) => withMockUser(buildUser("JEFE_TALLER"), () =>
+    schedule(printer, "Producción", "2026-12-01T"+hour+":00", "2026-12-01T"+(hour+1)+":00", "Serie", manufacturingId));
+  await book(a.id, 10);
+  await assert.rejects(book(b.id, 10), /Horario ocupado/);
+  await book(b.id, 11);
 });
 
 test("agenda evita solapamientos, permite turnos consecutivos y protege mantenimiento", async()=>{

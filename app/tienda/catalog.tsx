@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { PublicStoreProduct } from "@/lib/public-site";
 import { euros, net } from "@/lib/pricing";
 import { ProductImagePreview } from "../components/product-images";
@@ -49,17 +49,29 @@ export default function Catalog({
   const [search, find] = useState("");
   const [category, choose] = useState("");
   const [counts, set] = useState<Record<string, number>>({});
-  const lines = products.filter((p) => counts[p.id] > 0);
-  const gross =
-    lines.reduce((n, p) => n + Math.round(p.pvp * 100) * counts[p.id], 0) / 100;
-  const base = lines.reduce((n, p) => n + net(p.pvp * counts[p.id], p.iva), 0);
-  const matches = products.filter(
-    (p) =>
-      (!category || category === p.categoriaPublica) &&
-      (p.nombre + " " + p.codigo + " " + p.descripcionPublica)
-        .toLowerCase()
-        .includes(search.trim().toLowerCase()),
+  const { lines, gross, base, units } = useMemo(() => {
+    const lines = products.filter((p) => counts[p.id] > 0);
+    let cents = 0, base = 0, units = 0;
+    for (const p of lines) {
+      const quantity = counts[p.id];
+      cents += Math.round(p.pvp * 100) * quantity;
+      base += net(p.pvp * quantity, p.iva);
+      units += quantity;
+    }
+    return { lines, gross: cents / 100, base, units };
+  }, [products, counts]);
+  const categories = useMemo(
+    () => [...new Set(products.map((p) => p.categoriaPublica))],
+    [products],
   );
+  const query = search.trim().toLowerCase();
+  const matches = useMemo(() => {
+    if (!category && !query) return products;
+    return products.filter((p) =>
+      (!category || category === p.categoriaPublica) &&
+      (!query || (p.nombre + " " + p.codigo + " " + p.descripcionPublica).toLowerCase().includes(query)),
+    );
+  }, [products, category, query]);
   function change(id: string, delta: number) {
     set((old) => ({
       ...old,
@@ -87,7 +99,7 @@ export default function Catalog({
               onChange={(e) => choose(e.target.value)}
             >
               <option value="">Todas las categorías</option>
-              {[...new Set(products.map((p) => p.categoriaPublica))].map(
+              {categories.map(
                 (c) => (
                   <option key={c}>{c}</option>
                 ),
@@ -100,7 +112,7 @@ export default function Catalog({
           className="font-semibold text-blue-700"
           aria-live="polite"
         >
-          Cesta ({lines.reduce((n, p) => n + counts[p.id], 0)}) · {euros(gross)}
+          Cesta ({units}) · {euros(gross)}
         </a>
       </div>
       {!matches.length && (
