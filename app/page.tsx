@@ -41,6 +41,7 @@ import {
 } from "./components/editable-tables";
 import { BrandLogo } from "./components/brand-logo";
 import { SubmitButton } from "./components/form-ui";
+import { PasswordField } from "./components/password-field";
 import { FilterSummary } from "./components/filter-summary";
 import { ProductImageFields } from "./components/product-images";
 import { getAppSnapshot, matchesOrderFocusCode, prioritizeOrdersByFocus } from "@/lib/erp-service";
@@ -398,9 +399,7 @@ export default async function Home({
             <Field label="Email">
               <input name="email" type="email" className="input" placeholder="admin@eli-print-3d.local" required />
             </Field>
-            <Field label="Contraseña" hint="Minimo 8 caracteres">
-              <input name="password" type="password" className="input" required />
-            </Field>
+            <PasswordField hint="Mínimo 8 caracteres" />
             <SubmitButton pendingText="Creando admin...">Crear admin inicial</SubmitButton>
           </form>
         </section>
@@ -463,9 +462,7 @@ export default async function Home({
                 <Field label="Email">
                   <input name="email" type="email" className="input" required />
                 </Field>
-                <Field label="Contraseña">
-                  <input name="password" type="password" className="input" required />
-                </Field>
+                <PasswordField current />
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <SubmitButton pendingText="Entrando...">Entrar</SubmitButton>
                   <Link href="/?auth=recover" className="text-sm font-semibold text-[color:var(--accent-strong)]">
@@ -3559,9 +3556,7 @@ export default async function Home({
                     </Field>
                   </div>
                   <div className="form-grid-2">
-                    <Field label="Contraseña">
-                      <input name="password" type="password" autoComplete="new-password" placeholder="Vacía para invitar por email" className="input" />
-                    </Field>
+                    <PasswordField optional placeholder="Vacía para invitar por email" />
                     <Field label="Rol">
                       <select name="role" className="input" defaultValue="OPERADOR">
                         {clientVisibleRoleOptions.map((role) => (
@@ -3664,9 +3659,7 @@ export default async function Home({
                                         ))}
                                       </select>
                                     </Field>
-                                    <Field label="Nueva contraseña" hint="Si lo dejas vacio, se conserva la actual.">
-                                      <input name="password" type="password" placeholder="Nueva contraseña opcional" className="input" />
-                                    </Field>
+                                    <PasswordField optional label="Nueva contraseña" hint="Si lo dejas vacío, se conserva la actual." />
                                     <label className="inline-flex items-center gap-3 text-sm text-[color:var(--muted-strong)]">
                                       <input type="checkbox" name="activo" defaultChecked={user.activo === 1} className="h-4 w-4 rounded border-black/20" />
                                       Usuario activo

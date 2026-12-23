@@ -329,6 +329,14 @@ a {
   box-shadow: none;
 }
 
+.input.password-entry {
+  padding-right: 3rem;
+}
+
+.password-entry::-ms-reveal {
+  display: none;
+}
+
 .input::placeholder {
   color: #7b8aa3;
   opacity: 1;

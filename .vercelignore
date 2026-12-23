@@ -1,4 +1,5 @@
 .env*
+scripts/admin-local.*
 data/
 backups/
 .test-dist/
