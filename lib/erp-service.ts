@@ -2066,6 +2066,14 @@ export async function unarchiveCustomer(customerId: string) {
   await setCustomerActiveState(customerId, true);
 }
 
+async function checkMaterialReference(brand:string, sku:string|null, id:string) {
+  if (!sku) return;
+  const match = await row<{codigo:string}>(
+    "SELECT codigo FROM materials WHERE lower(trim(marca))=lower(?) AND lower(trim(official_sku))=lower(?) AND id<>?",
+    brand,sku,id);
+  if (match) throw new Error("Ya existe esa referencia de fabricante en " + match.codigo + ". Revisa Materiales, incluidos los archivados.");
+}
+
 export async function createMaterialRecord(input: {
   profile?: Partial<MaterialProfile>;
   nombre: string;
@@ -2112,11 +2120,12 @@ export async function createMaterialRecord(input: {
   const materialId = randomUUID();
   const profile = materialProfile(input.profile ?? {});
   await transaction(async () => {
+    await checkMaterialReference(marca,profile.official_sku,materialId);
     await run(
       `INSERT INTO materials
         (id, codigo, nombre, marca, tipo, color, tipo_color, efecto, color_base, nombre_comercial, diametro_mm, peso_spool_g, temp_extrusor, temp_cama, precio_kg, stock_actual_g, stock_minimo_g, proveedor, notas, activo, fecha_actualizacion,
-         official_url,datasheet_url,purchase_url,purchase_price,supply_status,sample_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         official_url,datasheet_url,purchase_url,purchase_price,supply_status,sample_url,official_sku,color_hex)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       materialId,
       await nextCode("materials", "MAT-"),
       nombre,
@@ -2140,6 +2149,7 @@ export async function createMaterialRecord(input: {
       nowIso(),
       profile.official_url,profile.datasheet_url,profile.purchase_url,
       profile.purchase_price,profile.supply_status,profile.sample_url,
+      profile.official_sku,profile.color_hex,
     );
 
     if (stockActualG > 0) {
@@ -2209,10 +2219,11 @@ export async function updateMaterialRecord(input: {
   }
 
   const profile = materialProfile({...current,...input.profile});
+  await checkMaterialReference(marca,profile.official_sku,input.id);
   await run(
     `UPDATE materials
      SET nombre = ?, marca = ?, tipo = ?, color = ?, tipo_color = ?, efecto = ?, color_base = ?, nombre_comercial = ?, diametro_mm = ?, peso_spool_g = ?, temp_extrusor = ?, temp_cama = ?, precio_kg = ?, stock_minimo_g = ?, proveedor = ?, notas = ?, fecha_actualizacion = ?,
-         official_url=?,datasheet_url=?,purchase_url=?,purchase_price=?,supply_status=?,sample_url=?
+         official_url=?,datasheet_url=?,purchase_url=?,purchase_price=?,supply_status=?,sample_url=?,official_sku=?,color_hex=?
      WHERE id = ?`,
     nombre,
     marca,
@@ -2233,6 +2244,7 @@ export async function updateMaterialRecord(input: {
     nowIso(),
     profile.official_url,profile.datasheet_url,profile.purchase_url,
     profile.purchase_price,profile.supply_status,profile.sample_url,
+    profile.official_sku,profile.color_hex,
     input.id,
   );
 }

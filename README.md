@@ -1,6 +1,13 @@
 # Eli Print 3D ERP
 
-Version profesional actual: `v6.0.0`
+Version profesional actual: `v6.1.0`
+
+Materiales: importa desde una URL HTTPS oficial de Bambu Lab, SUNLU, eSUN,
+ELEGOO o Prusament. Selecciona la variante, revisa las sugerencias y guarda
+la ficha manualmente. El importador no cambia existencias. Los datos dependen
+de la página; si no se puede leer, usa el texto de la ficha. Solo se proponen
+importes en euros. Comprueba los precios locales, el IVA y los derechos de uso
+de la imagen antes de compartirla como muestra. La referencia MAT es interna.
 
 Tienda en /tienda y taller en /gestion?tab=taller. En Usuarios, verifica primero la
 titularidad de cada correo. Invitar crea una cuenta de la app, no un buzón de Gmail.

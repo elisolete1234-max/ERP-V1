@@ -38,6 +38,12 @@ export function MaterialProfileFields({ formId, data }: { formId?: string; data?
   return <fieldset className="grid min-w-0 gap-3 border-t pt-3">
     <legend className="font-semibold">Ficha técnica y compra</legend>
     <div className={formId ? "grid gap-3" : "grid gap-3 md:grid-cols-2"}>
+      <label className="form-field">Referencia oficial / SKU
+        <input form={formId} name="official_sku" maxLength={100} className="input" defaultValue={data?.official_sku ?? ""}/>
+      </label>
+      <label className="form-field">Código de color
+        <input form={formId} name="color_hex" pattern="#[a-fA-F0-9]{6}" className="input" placeholder="#RRGGBB" defaultValue={data?.color_hex ?? ""}/>
+      </label>
       {([["official_url","Página oficial"],["datasheet_url","Ficha técnica"],["purchase_url","Enlace de compra"]] as const)
         .map(([name,label]) => <label key={name} className="form-field min-w-0">{label}
           <input form={formId} name={name} className="input" type="url" maxLength={2048} placeholder="https://" defaultValue={data?.[name] ?? ""} />
@@ -53,7 +59,7 @@ export function MaterialProfileFields({ formId, data }: { formId?: string; data?
       <label className="form-field min-w-0">Enlace público a la muestra
         <input form={formId} className="input" name="sample_url" maxLength={2048} placeholder="https://" value={sample}
           ref={el=>{el?.setCustomValidity(uploading ? "Espera a que termine la subida." : "");}}
-          onChange={event=>setSample(event.target.value)} />
+          onInput={event=>setSample(event.currentTarget.value)} onChange={event=>setSample(event.target.value)} />
       </label>
     </div>
     <label className="form-field min-w-0">{uploading ? "Subiendo…" : "Subir foto pública de la muestra"}
@@ -71,6 +77,8 @@ export function MaterialDetails({ material:m, financial }: { material:MaterialPr
   return <details className="mt-2 text-sm whitespace-normal [overflow-wrap:anywhere]">
     <summary className="cursor-pointer font-semibold text-blue-700">Ficha del material</summary>
     <div className="grid gap-2 pt-2">
+      {m.official_sku && <span>Ref. oficial: {m.official_sku}</span>}
+      {m.color_hex && <span className="flex items-center gap-2"><span className="h-5 w-5 border rounded" style={{backgroundColor:m.color_hex}}/>{m.color_hex}</span>}
       {m.diametro_mm != null && <span>Diámetro: {m.diametro_mm} mm</span>}
       {m.peso_spool_g != null && <span>Peso: {m.peso_spool_g} g</span>}
       {m.temp_extrusor != null && <span>Extrusor: {m.temp_extrusor} °C</span>}

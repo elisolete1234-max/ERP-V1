@@ -313,12 +313,14 @@ async function migrateDatabase() {
   await ensureColumn("materials", "notas", "TEXT");
   const materialColumns = new Set((await rows<ColumnInfo>("PRAGMA table_info(materials)")).map(c=>c.name));
   for (const [name, definition] of Object.entries({
+    official_sku:"TEXT", color_hex:"TEXT",
     official_url:"TEXT", datasheet_url:"TEXT", purchase_url:"TEXT", purchase_price:"REAL",
     supply_status:"TEXT NOT NULL DEFAULT 'Sin comprobar'", sample_url:"TEXT",
   })) {
     if (!materialColumns.has(name)) await run(`ALTER TABLE materials ADD COLUMN ${name} ${definition}`);
   }
   await ensureColumn("product_variants", "material_id", "TEXT REFERENCES materials(id)");
+  await run("CREATE UNIQUE INDEX IF NOT EXISTS idx_material_brand_sku ON materials(lower(trim(marca)),lower(trim(official_sku))) WHERE official_sku IS NOT NULL");
   await ensureColumn("materials", "activo", "INTEGER DEFAULT 1");
   await ensureColumn("products", "codigo", "TEXT");
   await ensureColumn("products", "activo", "INTEGER DEFAULT 1");
@@ -412,6 +414,8 @@ async function createSchema() {
       stock_minimo_g INTEGER NOT NULL,
       proveedor TEXT,
       official_url TEXT,
+      official_sku TEXT,
+      color_hex TEXT,
       datasheet_url TEXT,
       purchase_url TEXT,
       purchase_price REAL,

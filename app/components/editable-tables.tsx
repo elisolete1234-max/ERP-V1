@@ -37,6 +37,7 @@ import { formatMaterialDisplay } from "@/lib/display-format";
 import { SubmitButton } from "./form-ui";
 import { ProductImageFields, ProductImagePreview } from "./product-images";
 import { MaterialDetails, MaterialProfileFields } from "./material-profile";
+import { FilamentImport } from "./filament-import";
 import type { MaterialProfile } from "@/lib/material-profile";
 
 type Customer = {
@@ -2336,6 +2337,7 @@ export function MaterialsInlineTable({
               <td>
                 {editing && canManage ? (
                   <div className="table-edit-stack table-cell-edit--wide table-edit-card">
+                    {canViewEconomicDetails && <FilamentImport formId={formId} id={material.id} url={material.official_url || ""}/>}
                     <div className="table-edit-grid-2">
                       <InlineField label="Material">
                         <input form={formId} name="nombre" defaultValue={material.nombre} className={tableInputClass} placeholder="Material" />
@@ -2400,6 +2402,7 @@ export function MaterialsInlineTable({
                       <span className="font-semibold text-[color:var(--foreground)]">
                         {material.marca} - {material.tipo}
                       </span>
+                      {material.official_sku && <div>Ref. {material.official_sku}</div>}
                     </div>
                     <div className="mt-1 text-xs text-[color:var(--muted)]">
                       {[

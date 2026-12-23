@@ -45,6 +45,7 @@ import { PasswordField } from "./components/password-field";
 import { FilterSummary } from "./components/filter-summary";
 import { ProductImageFields } from "./components/product-images";
 import { MaterialProfileFields } from "./components/material-profile";
+import { FilamentImport } from "./components/filament-import";
 import { rows as readRows } from "@/lib/db";
 import { getAppSnapshot, matchesOrderFocusCode, prioritizeOrdersByFocus } from "@/lib/erp-service";
 import { BRAND_NAME } from "@/lib/brand";
@@ -3086,9 +3087,10 @@ export default async function Home({
                 <div>
                   <h3 className="text-xl font-semibold">Nuevo material</h3>
                   <p className="mt-2 text-sm text-[color:var(--muted)]">
-                    Define precio, stock minimo y proveedor para activar alertas y calculos de coste.
+                    La referencia interna MAT se asigna al guardar.
                   </p>
                 </div>
+                <FilamentImport />
                 <div className="form-grid-2">
                   <Field label="Nombre">
                     <input name="nombre" placeholder="Nombre" className="input" />

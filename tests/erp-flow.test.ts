@@ -1,3 +1,4 @@
+import { officialPage, parseOfficial, fetchOfficial } from "../lib/filament-import";
 import test, { after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createOrderAction, updateProductAction } from "../app/actions";
@@ -322,6 +323,46 @@ test("taller guarda el diseño privado, publica medidas y retira sin borrar el p
   await submit();
   assert.deepEqual(await getPublicStoreProducts(),[]);
   assert.ok(await row("SELECT id FROM products WHERE activo=1 AND id=?",productId));
+});
+
+test("importador: variantes, precio en euros, rangos, enlaces y SKU único", async () => {
+  const url=officialPage("https://eu.store.bambulab.com/products/pla-matte?id=2&utm_source=ignore");
+  assert.equal(url.search,"?id=2");
+  const page = '<h1>PLA Matte</h1><a href="/pla-tds.pdf">TDS</a><p>Diameter 1.75mm Bed Temperature: 40–60 °C</p>'+
+    '<script type="application/ld+json">'+JSON.stringify({"@type":"ProductGroup",name:"PLA Matte",hasVariant:[
+      {name:"PLA Matte - Blue / 1kg",sku:"1",offers:{priceCurrency:"USD",price:18}},
+      {name:"PLA Matte - Red / 500g",sku:"2",offers:{priceCurrency:"EUR",price:"12.50",availability:"https://schema.org/InStock"}}
+    ]})+"</script>";
+  const [blue,red]=parseOfficial(url,page);
+  assert.equal(blue.fields.purchase_price,undefined);
+  assert.equal(red.selected,true);
+  assert.equal(red.fields.precioKg,"25.00");
+  assert.equal(red.fields.color,"Red");
+  assert.equal(red.fields.efecto,"Matte");
+  assert.equal(red.fields.diametroMm,"1.75");
+  assert.equal(red.fields.supply_status,"Disponible");
+  assert.equal(red.fields.tempCama,undefined);
+  assert.match(red.fields.notas,/40–60/);
+  assert.equal(red.fields.datasheet_url,"https://eu.store.bambulab.com/pla-tds.pdf");
+  assert.equal(red.fields.stockActualG,undefined);
+  await createMaterialRecord({nombre:"Rojo",marca:"Bambu Lab",profile:{official_sku:"A1",color_hex:"#ff0000"}});
+  await assert.rejects(createMaterialRecord({nombre:"Otro",marca:"bambu lab",profile:{official_sku:"a1"}}),/MAT-/);
+  const m=(await getAppSnapshot("materiales")).materials[0];
+  assert.equal(m.color_hex,"#FF0000");
+  assert.equal(m.official_sku,"A1");
+});
+
+test("importador: texto manual, URLs externas y redirecciones rechazadas",async t=>{
+  for (const raw of ["http://www.sunlu.com/x","https://www.sunlu.com.example.org/x","https://localhost/x","https://a@www.sunlu.com/x","https://www.sunlu.com:889/x"])
+    assert.throws(()=>officialPage(raw));
+  const url=officialPage("https://www.esun3d.com/pla-pro-product/");
+  const [item]=parseOfficial(url,"PLA+ Seda\nColor: Azul\nSKU: ES-22\nPeso neto: 1 kg\nPrecio: 19,90 €",true);
+  assert.equal(item.fields.color,"Azul");
+  assert.equal(item.fields.precioKg,"19.90");
+  assert.equal(item.fields.official_sku,"ES-22");
+  const fetchMock=t.mock.method(globalThis,"fetch",async()=>Response.redirect("https://example.test/otro"));
+  await assert.rejects(fetchOfficial(url.href));
+  assert.equal(fetchMock.mock.calls.length,1);
 });
 
 test("filamento: muestra pública, compra privada, baja y consumo de la bobina elegida", async () => {

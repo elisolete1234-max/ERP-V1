@@ -411,6 +411,8 @@ function readMaterialProfile(form: FormData) {
   if (!form.has("official_url")) return undefined;
   const price = asString(form.get("purchase_price")).replace(",", ".");
   return {
+    official_sku: asString(form.get("official_sku")),
+    color_hex: asString(form.get("color_hex")),
     official_url: asString(form.get("official_url")),
     datasheet_url: asString(form.get("datasheet_url")),
     purchase_url: asString(form.get("purchase_url")),
