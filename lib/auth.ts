@@ -1075,6 +1075,9 @@ export function filterSnapshotByRole<T extends {
           ...material,
           precio_kg: canViewCosts(user) ? material.precio_kg : 0,
           proveedor: canViewCosts(user) ? material.proveedor : null,
+          purchase_url: canViewCosts(user) ? material.purchase_url : null,
+          purchase_price: canViewCosts(user) ? material.purchase_price : null,
+          supply_status: canViewCosts(user) ? material.supply_status : null,
         }))
       : [],
     products: canAccessModule(user, "productos")

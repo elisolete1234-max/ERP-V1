@@ -311,6 +311,14 @@ async function migrateDatabase() {
   await ensureColumn("materials", "temp_extrusor", "INTEGER");
   await ensureColumn("materials", "temp_cama", "INTEGER");
   await ensureColumn("materials", "notas", "TEXT");
+  const materialColumns = new Set((await rows<ColumnInfo>("PRAGMA table_info(materials)")).map(c=>c.name));
+  for (const [name, definition] of Object.entries({
+    official_url:"TEXT", datasheet_url:"TEXT", purchase_url:"TEXT", purchase_price:"REAL",
+    supply_status:"TEXT NOT NULL DEFAULT 'Sin comprobar'", sample_url:"TEXT",
+  })) {
+    if (!materialColumns.has(name)) await run(`ALTER TABLE materials ADD COLUMN ${name} ${definition}`);
+  }
+  await ensureColumn("product_variants", "material_id", "TEXT REFERENCES materials(id)");
   await ensureColumn("materials", "activo", "INTEGER DEFAULT 1");
   await ensureColumn("products", "codigo", "TEXT");
   await ensureColumn("products", "activo", "INTEGER DEFAULT 1");
@@ -403,6 +411,12 @@ async function createSchema() {
       stock_actual_g INTEGER NOT NULL,
       stock_minimo_g INTEGER NOT NULL,
       proveedor TEXT,
+      official_url TEXT,
+      datasheet_url TEXT,
+      purchase_url TEXT,
+      purchase_price REAL,
+      supply_status TEXT NOT NULL DEFAULT 'Sin comprobar',
+      sample_url TEXT,
       notas TEXT,
       activo INTEGER NOT NULL DEFAULT 1,
       fecha_actualizacion TEXT NOT NULL
@@ -706,6 +720,7 @@ async function createSchema() {
     );
     CREATE TABLE IF NOT EXISTS product_variants (
       id TEXT PRIMARY KEY, product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      material_id TEXT REFERENCES materials(id),
       size TEXT NOT NULL, color TEXT NOT NULL, price REAL NOT NULL, cost REAL NOT NULL,
       active INTEGER NOT NULL DEFAULT 1
     );

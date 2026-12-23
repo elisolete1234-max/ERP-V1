@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import type { PublicStoreProduct } from "@/lib/public-site";
 import { euros, net } from "@/lib/pricing";
 import { ProductImagePreview } from "../components/product-images";
+import { SampleLink } from "../components/material-profile";
 import { SubmitButton } from "../components/form-ui";
 import { submitPublicQuoteAction } from "../actions";
 
@@ -210,6 +211,7 @@ export default function Catalog({
                 </select>
               </label>
             </div>}
+            <SampleLink url={choice ? choice.sampleUrl : product.sampleUrl}/>
             {p.pvp > 0 ? (
               <div className="mt-auto">
                 <strong className="text-xl" aria-live="polite">{euros(p.pvp)}</strong> IVA incluido

@@ -36,6 +36,8 @@ import type { StatusTone } from "@/lib/erp-status";
 import { formatMaterialDisplay } from "@/lib/display-format";
 import { SubmitButton } from "./form-ui";
 import { ProductImageFields, ProductImagePreview } from "./product-images";
+import { MaterialDetails, MaterialProfileFields } from "./material-profile";
+import type { MaterialProfile } from "@/lib/material-profile";
 
 type Customer = {
   id: string;
@@ -48,7 +50,7 @@ type Customer = {
   fecha_creacion: string;
 };
 
-type Material = {
+type Material = MaterialProfile & {
   id: string;
   codigo: string;
   nombre: string;
@@ -2387,6 +2389,7 @@ export function MaterialsInlineTable({
                         <input form={formId} name="proveedor" defaultValue={material.proveedor ?? ""} className={tableInputClass} placeholder="Proveedor" />
                       </InlineField>
                     ) : <input form={formId} name="proveedor" type="hidden" value={material.proveedor ?? ""} />}
+                    {canViewEconomicDetails && <MaterialProfileFields formId={formId} data={material} />}
                     <InlineField label="Notas">
                       <textarea form={formId} name="notas" defaultValue={material.notas ?? ""} rows={2} className={tableTextareaClass} placeholder="Notas" />
                     </InlineField>
@@ -2419,6 +2422,7 @@ export function MaterialsInlineTable({
                         {archiveStatusLabel(material.activo)}
                       </span>
                     </div>
+                    <MaterialDetails material={material} financial={canViewEconomicDetails} />
                   </div>
                 )}
               </td>
@@ -2436,6 +2440,8 @@ export function MaterialsInlineTable({
                 ) : (
                   <div>
                     <div>{material.precio_kg.toFixed(2)} EUR/kg</div>
+                    {material.purchase_price != null && <div>{material.purchase_price.toFixed(2)} €/envase</div>}
+                    <span className="text-xs font-semibold">{material.supply_status}</span>
                     <div className="text-xs text-[color:var(--muted)]">{material.proveedor || "Sin proveedor"}</div>
                   </div>
                 )}

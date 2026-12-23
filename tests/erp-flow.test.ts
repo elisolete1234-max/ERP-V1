@@ -324,6 +324,51 @@ test("taller guarda el diseño privado, publica medidas y retira sin borrar el p
   assert.ok(await row("SELECT id FROM products WHERE activo=1 AND id=?",productId));
 });
 
+test("filamento: muestra pública, compra privada, baja y consumo de la bobina elegida", async () => {
+  const {productId,materialId:base} = await setupSingleProductFixture();
+  const admin = await createInitialAdmin({nombre:"Admin",email:"admin@example.test",password:"Ejemplo123"});
+  const actor = buildUser("ADMIN",admin);
+  const sample = "https://example.test/azul";
+  await createMaterialRecord({nombre:"Azul seda",color:"Azul",precioKg:30,stockActualG:800,profile:{
+    sample_url:sample,official_url:"https://example.test/fabricante",datasheet_url:"https://example.test/ficha.pdf",
+    purchase_url:"https://example.test/privado",purchase_price:14.99,supply_status:"Dado de baja"
+  }});
+  const m = (await getAppSnapshot("materiales")).materials.find(m=>m.color==="Azul")!;
+  assert.equal(m.purchase_price,14.99);
+  await assert.rejects(updateMaterialRecord({id:m.id,nombre:m.nombre,profile:{sample_url:"javascript:alert(1)"}}));
+  await updateMaterialRecord({id:m.id,nombre:m.nombre,color:"Azul",precioKg:30,profile:{supply_status:"Disponible"}});
+  const view = filterSnapshotByRole(await getAppSnapshot("materiales"),buildUser("OPERADOR"));
+  const filtered = view.materials.find(x=>x.id===m.id)!;
+  assert.equal(filtered.purchase_url,null);
+  assert.equal(filtered.purchase_price,null);
+  assert.equal(filtered.datasheet_url,"https://example.test/ficha.pdf");
+  const form = new FormData();
+  for (const [k,v] of Object.entries({
+    source:"Diseño propio",link:"",website:"",author:"",license:"",dimensions:"",
+    category:"Piezas",description:"Muestra",imagenUrl:"",galeriaImagenes:"",intent:"publish",
+    variants:JSON.stringify({version:"[]",items:[{size:"S",color:"Azul",price:15,cost:5,materialId:m.id}]})
+  })) form.set(k,v);
+  await withMockUser(actor,()=>saveDesign(productId,form));
+  const [product] = await getPublicStoreProducts();
+  const [variant] = product.variants;
+  assert.equal(variant.sampleUrl,sample);
+  assert.doesNotMatch(JSON.stringify(product),/privado|14\.99|ficha\.pdf|purchase_/);
+  await setMaterialActiveState(m.id,false);
+  assert.deepEqual(await getPublicStoreProducts(),[]);
+  await setMaterialActiveState(m.id,true);
+  const request = await createPublicQuoteRequest({nombre:"Cliente",email:"cliente@example.test",mensaje:"Muestra",
+    cart:JSON.stringify([{id:productId,variantId:variant.id,price:15,iva:product.iva,quantity:2,dimensions:"S · Azul"}])});
+  const orderId = await withMockUser(actor,()=>convertRequest(request,"new"));
+  await confirmOrder(orderId);
+  const [job] = (await getAppSnapshot("fabricacion")).manufacturingOrders;
+  assert.equal(job.material_id,m.id);
+  await startManufacturingOrder(job.id);
+  await completeManufacturingOrder(job.id);
+  const stock = async (id:string) => (await row<{stock_actual_g:number}>("SELECT stock_actual_g FROM materials WHERE id=?",id))!.stock_actual_g;
+  assert.equal(await stock(base),1000);
+  assert.equal(await stock(m.id),600);
+});
+
 test("variantes: dos combinaciones, coste histórico, stock, fabricación y precio web", async () => {
   const {productId} = await setupSingleProductFixture();
   const admin = await createInitialAdmin({nombre:"Admin",email:"admin@example.test",password:"Ejemplo123"});

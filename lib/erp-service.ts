@@ -15,6 +15,7 @@ import {
   getOrderStatusTone,
 } from "./erp-status";
 
+import { materialProfile, type MaterialProfile } from "./material-profile";
 type LineInput = {
   variantId?: string;
   productId: string;
@@ -317,7 +318,7 @@ function requirePositiveInteger(value: number, message: string) {
   return Math.round(value);
 }
 
-async function getProductOrThrow(productId: string) {
+async function getProductOrThrow(productId: string, variantMaterial?: string | null) {
   const product = await row<{
     id: string;
     nombre: string;
@@ -348,8 +349,9 @@ async function getProductOrThrow(productId: string) {
        m.precio_kg,
        m.activo AS material_activo
      FROM products p
-     JOIN materials m ON m.id = p.material_id
+     JOIN materials m ON m.id = COALESCE(?,p.material_id)
      WHERE p.id = ?`,
+    variantMaterial ?? null,
     productId,
   );
 
@@ -462,10 +464,10 @@ function draftLineCalculations(product: Awaited<ReturnType<typeof getProductOrTh
 }
 
 async function priceLine(line: LineInput) {
-  const product = await getProductOrThrow(line.productId);
-  const variant = line.variantId ? await row<{price:number;cost:number}>(
-    "SELECT price,cost FROM product_variants WHERE id=? AND product_id=?",line.variantId,line.productId) : null;
+  const variant = line.variantId ? await row<{price:number;cost:number;material_id:string|null}>(
+    "SELECT price,cost,material_id FROM product_variants WHERE id=? AND product_id=?",line.variantId,line.productId) : null;
   if (line.variantId && !variant) throw new Error("La combinación no pertenece al producto.");
+  const product = await getProductOrThrow(line.productId,variant?.material_id);
   const quantity = Math.round(line.quantity);
   const values = draftLineCalculations(product,quantity,line.unitPrice ?? variant?.price);
   if (variant) {
@@ -1152,7 +1154,7 @@ export async function getAppSnapshot(section?: AppModule, detail = false) {
     activo: parseBoolean(customer.activo),
   })), { dateKeys: ["fecha_creacion"], codeKeys: ["codigo"] });
 
-  const materialsBase = await load<{
+  const materialsBase = await load<MaterialProfile & {
     id: string;
     codigo: string;
     nombre: string;
@@ -1336,7 +1338,7 @@ export async function getAppSnapshot(section?: AppModule, detail = false) {
      FROM order_lines l
      LEFT JOIN product_variants v ON v.id=l.variant_id
      JOIN products p ON p.id = l.producto_id
-     JOIN materials m ON m.id = p.material_id
+     JOIN materials m ON m.id = COALESCE(v.material_id,p.material_id)
      ORDER BY l.codigo ASC`,
   );
   const historialRows = await load<{
@@ -2065,6 +2067,7 @@ export async function unarchiveCustomer(customerId: string) {
 }
 
 export async function createMaterialRecord(input: {
+  profile?: Partial<MaterialProfile>;
   nombre: string;
   marca?: string;
   tipo?: string;
@@ -2107,11 +2110,13 @@ export async function createMaterialRecord(input: {
   }
 
   const materialId = randomUUID();
+  const profile = materialProfile(input.profile ?? {});
   await transaction(async () => {
     await run(
       `INSERT INTO materials
-        (id, codigo, nombre, marca, tipo, color, tipo_color, efecto, color_base, nombre_comercial, diametro_mm, peso_spool_g, temp_extrusor, temp_cama, precio_kg, stock_actual_g, stock_minimo_g, proveedor, notas, activo, fecha_actualizacion)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, codigo, nombre, marca, tipo, color, tipo_color, efecto, color_base, nombre_comercial, diametro_mm, peso_spool_g, temp_extrusor, temp_cama, precio_kg, stock_actual_g, stock_minimo_g, proveedor, notas, activo, fecha_actualizacion,
+         official_url,datasheet_url,purchase_url,purchase_price,supply_status,sample_url)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       materialId,
       await nextCode("materials", "MAT-"),
       nombre,
@@ -2133,6 +2138,8 @@ export async function createMaterialRecord(input: {
       input.notas?.trim() || null,
       1,
       nowIso(),
+      profile.official_url,profile.datasheet_url,profile.purchase_url,
+      profile.purchase_price,profile.supply_status,profile.sample_url,
     );
 
     if (stockActualG > 0) {
@@ -2148,6 +2155,7 @@ export async function createMaterialRecord(input: {
 }
 
 export async function updateMaterialRecord(input: {
+  profile?: Partial<MaterialProfile>;
   id: string;
   nombre: string;
   marca?: string;
@@ -2188,8 +2196,8 @@ export async function updateMaterialRecord(input: {
     throw new Error("No se permiten importes ni stock minimo negativos.");
   }
 
-  const current = await row<{ stock_actual_g: number; activo: number }>(
-    `SELECT stock_actual_g, activo FROM materials WHERE id = ?`,
+  const current = await row<MaterialProfile & { stock_actual_g: number; activo: number }>(
+    `SELECT * FROM materials WHERE id = ?`,
     input.id,
   );
   if (!current) {
@@ -2200,9 +2208,11 @@ export async function updateMaterialRecord(input: {
     throw new Error("El stock actual solo se modifica mediante movimientos de inventario.");
   }
 
+  const profile = materialProfile({...current,...input.profile});
   await run(
     `UPDATE materials
-     SET nombre = ?, marca = ?, tipo = ?, color = ?, tipo_color = ?, efecto = ?, color_base = ?, nombre_comercial = ?, diametro_mm = ?, peso_spool_g = ?, temp_extrusor = ?, temp_cama = ?, precio_kg = ?, stock_minimo_g = ?, proveedor = ?, notas = ?, fecha_actualizacion = ?
+     SET nombre = ?, marca = ?, tipo = ?, color = ?, tipo_color = ?, efecto = ?, color_base = ?, nombre_comercial = ?, diametro_mm = ?, peso_spool_g = ?, temp_extrusor = ?, temp_cama = ?, precio_kg = ?, stock_minimo_g = ?, proveedor = ?, notas = ?, fecha_actualizacion = ?,
+         official_url=?,datasheet_url=?,purchase_url=?,purchase_price=?,supply_status=?,sample_url=?
      WHERE id = ?`,
     nombre,
     marca,
@@ -2221,6 +2231,8 @@ export async function updateMaterialRecord(input: {
     input.proveedor?.trim() || null,
     input.notas?.trim() || null,
     nowIso(),
+    profile.official_url,profile.datasheet_url,profile.purchase_url,
+    profile.purchase_price,profile.supply_status,profile.sample_url,
     input.id,
   );
 }
@@ -3283,7 +3295,8 @@ export async function confirmOrder(orderId: string) {
        fi.coste_unitario AS stock_coste_unitario
      FROM order_lines l
      JOIN products p ON p.id = l.producto_id
-     JOIN materials m ON m.id = p.material_id
+     LEFT JOIN product_variants v ON v.id=l.variant_id
+     JOIN materials m ON m.id = COALESCE(v.material_id,p.material_id)
      JOIN finished_product_inventory fi ON fi.product_id = l.producto_id
      WHERE l.pedido_id = ?
      ORDER BY l.codigo ASC`,

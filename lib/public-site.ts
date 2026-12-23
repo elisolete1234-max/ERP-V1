@@ -11,7 +11,8 @@ export type StoreLine = {
   iva: number;
 };
 export type PublicStoreProduct = {
-  variants: {id:string;size:string;color:string;price:number}[];
+  sampleUrl: string | null;
+  variants: {id:string;size:string;color:string;price:number;sampleUrl:string|null}[];
   dimensions: string;
   id: string;
   codigo: string;
@@ -139,6 +140,8 @@ export async function createPublicQuoteRequest(input: {
 
 export async function getPublicStoreProducts() {
   const products = await rows<{
+    sample_url: string | null;
+    base_active: number;
     dimensions: string | null;
     id: string;
     codigo: string;
@@ -151,25 +154,31 @@ export async function getPublicStoreProducts() {
     categoria_publica: string | null;
     destacado: number;
   }>(
-    `SELECT id, codigo, nombre, iva_porcentaje, descripcion_publica, imagen_url, galeria_imagenes, pvp, categoria_publica, destacado, d.dimensions
-     FROM products LEFT JOIN product_designs d ON d.product_id=products.id
-     WHERE activo = 1
-       AND visible_en_tienda = 1
-     ORDER BY destacado DESC, orden_tienda ASC, nombre ASC`,
+    `SELECT p.id,p.codigo,p.nombre,p.iva_porcentaje,p.descripcion_publica,p.imagen_url,p.galeria_imagenes,
+       p.pvp,p.categoria_publica,p.destacado,d.dimensions,m.sample_url,m.activo AS base_active
+     FROM products p LEFT JOIN product_designs d ON d.product_id=p.id
+     JOIN materials m ON m.id=p.material_id
+     WHERE p.activo=1 AND p.visible_en_tienda=1
+     ORDER BY p.destacado DESC,p.orden_tienda ASC,p.nombre ASC`,
   );
 
   const options = new Map<string,PublicStoreProduct["variants"]>();
   if (products.length) {
-    const variants = await rows<{product_id:string;id:string;size:string;color:string;price:number}>(
-      `SELECT v.product_id,v.id,v.size,v.color,v.price FROM product_variants v JOIN products p ON p.id=v.product_id
+    const variants = await rows<{product_id:string;id:string;size:string;color:string;price:number;sampleUrl:string|null;available:number}>(
+      `SELECT v.product_id,v.id,v.size,v.color,v.price,m.activo AS available,
+        CASE WHEN v.material_id IS NOT NULL THEN m.sample_url END AS sampleUrl
+       FROM product_variants v JOIN products p ON p.id=v.product_id
+       LEFT JOIN materials m ON m.id=COALESCE(v.material_id,p.material_id)
        WHERE v.active=1 AND p.activo=1 AND p.visible_en_tienda=1 ORDER BY v.rowid`);
-    for (const {product_id,...variant} of variants) {
+    for (const {product_id,available,...variant} of variants) {
       const group = options.get(product_id) ?? [];
-      group.push(variant);
+      if (available) group.push(variant);
       options.set(product_id,group);
     }
   }
-  return products.map((product) => ({
+  // Never fall back to the base offer when all configured variants are archived.
+  return products.filter(p => options.has(p.id) ? options.get(p.id)!.length > 0 : p.base_active).map((product) => ({
+    sampleUrl: options.has(product.id) ? null : product.sample_url,
     variants: options.get(product.id) ?? [],
     id: product.id,
     codigo: product.codigo,

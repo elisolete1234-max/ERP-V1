@@ -44,6 +44,7 @@ import { SubmitButton } from "./components/form-ui";
 import { PasswordField } from "./components/password-field";
 import { FilterSummary } from "./components/filter-summary";
 import { ProductImageFields } from "./components/product-images";
+import { MaterialProfileFields } from "./components/material-profile";
 import { rows as readRows } from "@/lib/db";
 import { getAppSnapshot, matchesOrderFocusCode, prioritizeOrdersByFocus } from "@/lib/erp-service";
 import { BRAND_NAME } from "@/lib/brand";
@@ -730,13 +731,15 @@ export default async function Home({
   const activeMaterials = materials.filter((material) => material.activo);
   const activeProducts = products.filter((product) => product.activo);
   const orderVariants = section === "pedidos" && canCreateOrders
-    ? await readRows<{id:string; product_id:string; size:string; color:string; price:number}>(
-        "SELECT id,product_id,size,color,price FROM product_variants WHERE active=1 ORDER BY rowid")
+    ? await readRows<{id:string; product_id:string; size:string; color:string; price:number; available:number}>(
+        `SELECT v.id,v.product_id,v.size,v.color,v.price,m.activo AS available FROM product_variants v
+         JOIN products p ON p.id=v.product_id JOIN materials m ON m.id=COALESCE(v.material_id,p.material_id)
+         WHERE v.active=1 ORDER BY v.rowid`)
     : [];
   const orderOptions = activeProducts.flatMap(p => {
     const options = orderVariants.filter(v => v.product_id === p.id);
     const title = p.codigo + " · " + p.nombre;
-    return options.length ? options.map(v => ({
+    return options.length ? options.filter(v=>v.available).map(v => ({
       id:p.id+"|"+v.id, label:title+" · "+v.size+" · "+v.color+" · "+currency(v.price)
     })) : [{id:p.id,label:title}];
   });
@@ -3150,6 +3153,7 @@ export default async function Home({
                     <input name="tempCama" type="number" min="0" placeholder="Temp cama" className="input" />
                   </Field>
                 </div>
+                <MaterialProfileFields />
                 <Field label="Notas tecnicas">
                   <textarea name="notas" rows={3} placeholder="Notas tecnicas" className="input" />
                 </Field>

@@ -44,7 +44,9 @@ async function ProductPicker({ id }: { id?: string }) {
 
 export async function DesignSheet({ id, financial }: { id?: string; financial:boolean }) {
   if (!id) return <ProductPicker />;
-  const [variants, p, files] = await Promise.all([
+  const [materials, variants, p, files] = await Promise.all([
+    financial ? rows<{id:string; nombre:string; color:string; sample_url:string|null; activo:number}>(
+      "SELECT id,codigo || ' · ' || marca || ' · ' || nombre AS nombre,color,sample_url,activo FROM materials ORDER BY nombre") : [],
     financial ? listVariants(id) : [],
     row<Sheet>(`SELECT p.nombre,p.enlace_modelo,p.descripcion_publica,p.categoria_publica,
       p.imagen_url,p.galeria_imagenes,p.visible_en_tienda,p.pvp,p.iva_porcentaje,
@@ -99,7 +101,7 @@ export async function DesignSheet({ id, financial }: { id?: string; financial:bo
           <ProductImageFields imagenUrl={p.imagen_url} galeriaImagenes={p.galeria_imagenes} productName={p.nombre} />
         </section>
       </div>
-      {financial && <VariantEditor key={JSON.stringify(variants.map(v=>v.id))} initial={variants} vat={p.iva_porcentaje}/>}
+      {financial && <VariantEditor key={JSON.stringify(variants.map(v=>v.id))} initial={variants} materials={materials} vat={p.iva_porcentaje}/>}
       <div className="flex gap-3 flex-wrap border-t pt-4">
         {published ? <>
           <button name="intent" value="publish">Actualizar ficha publicada</button>

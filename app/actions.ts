@@ -168,6 +168,10 @@ async function executeAndRefresh(
         summary: resolvedMessage,
       });
     }
+    if (options?.auditEntityType === "material") {
+      revalidatePath("/tienda");
+      revalidatePath("/gestion");
+    }
     revalidatePath("/");
   } catch (error) {
     unstable_rethrow(error);
@@ -403,10 +407,24 @@ export async function unarchiveClienteAction(formData: FormData) {
   });
 }
 
+function readMaterialProfile(form: FormData) {
+  if (!form.has("official_url")) return undefined;
+  const price = asString(form.get("purchase_price")).replace(",", ".");
+  return {
+    official_url: asString(form.get("official_url")),
+    datasheet_url: asString(form.get("datasheet_url")),
+    purchase_url: asString(form.get("purchase_url")),
+    purchase_price: price ? Number(price) : null,
+    sample_url: asString(form.get("sample_url")),
+    supply_status: asString(form.get("supply_status")),
+  };
+}
+
 export async function createMaterialAction(formData: FormData) {
   await executeAndRefresh(
     () =>
       createMaterialRecord({
+        profile: readMaterialProfile(formData),
         nombre: asString(formData.get("nombre")),
         marca: asString(formData.get("marca")),
         tipo: asString(formData.get("tipo")),
@@ -435,6 +453,7 @@ export async function updateMaterialAction(formData: FormData) {
   await executeAndRefresh(
     () =>
       updateMaterialRecord({
+        profile: readMaterialProfile(formData),
         id: asString(formData.get("id")),
         nombre: asString(formData.get("nombre")),
         marca: asString(formData.get("marca")),
