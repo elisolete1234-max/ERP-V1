@@ -352,6 +352,31 @@ test("importador: variantes, precio en euros, rangos, enlaces y SKU único", asy
   assert.equal(m.official_sku,"A1");
 });
 
+test("importador: Polymaker EU Wholesale selecciona por ID y une foto, color y oferta",()=>{
+  const url=officialPage("https://eu-wholesale.polymaker.com/products/panchroma-matte-pla?variant=42603698978905");
+  const variants=[
+    {id:42603698946137,sku:"TEST",title:"2.85mm / 2kg / Black #000000"},
+    {id:42603698978905,sku:"CA04016",title:"1.75mm / 1kg / Cotton White #F4EFEB",
+      featured_media:{src:"//eu-wholesale.polymaker.com/cdn/white.png"}},
+  ];
+  const offers=variants.map(v=>({"@type":"Offer",url:url.origin+url.pathname+"?variant="+v.id,
+    priceCurrency:"EUR",price:19.99,availability:"http://schema.org/OutOfStock"}));
+  const html='<script type="application/json">'+JSON.stringify({product:{variants:variants.slice().reverse()}})+'</script>'+
+    '<script type="application/ld+json">'+JSON.stringify({"@type":"Product",name:"Panchroma™ Matte PLA",offers})+'</script>';
+  const [black,white]=parseOfficial(url,html);
+  assert.equal(black.selected,false);
+  assert.equal(white.selected,true);
+  assert.equal(white.fields.official_sku,"CA04016");
+  assert.equal(white.fields.color,"Cotton White");
+  assert.equal(white.fields.color_hex,"#F4EFEB");
+  assert.equal(white.fields.diametroMm,"1.75");
+  assert.equal(white.fields.pesoSpoolG,"1000");
+  assert.equal(white.fields.purchase_price,"19.99");
+  assert.equal(white.fields.supply_status,"Agotado");
+  assert.equal(white.fields.sample_url,url.origin+"/cdn/white.png");
+  assert.throws(()=>officialPage("https://eu-wholesale.polymaker.com.example.com/products/falso"));
+});
+
 test("importador: texto manual, URLs externas y redirecciones rechazadas",async t=>{
   for (const raw of ["http://www.sunlu.com/x","https://www.sunlu.com.example.org/x","https://localhost/x","https://a@www.sunlu.com/x","https://www.sunlu.com:889/x"])
     assert.throws(()=>officialPage(raw));

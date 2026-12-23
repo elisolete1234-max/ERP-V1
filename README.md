@@ -3,7 +3,7 @@
 Version profesional actual: `v6.1.0`
 
 Materiales: importa desde una URL HTTPS oficial de Bambu Lab, SUNLU, eSUN,
-ELEGOO o Prusament. Selecciona la variante, revisa las sugerencias y guarda
+ELEGOO, Polymaker (incluido EU Wholesale) o Prusament. Selecciona la variante, revisa las sugerencias y guarda
 la ficha manualmente. El importador no cambia existencias. Los datos dependen
 de la página; si no se puede leer, usa el texto de la ficha. Solo se proponen
 importes en euros. Comprueba los precios locales, el IVA y los derechos de uso

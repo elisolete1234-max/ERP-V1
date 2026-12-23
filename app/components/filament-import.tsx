@@ -82,7 +82,7 @@ export function FilamentImport({formId,url="",id=""}:{formId?:string;url?:string
         {id?<RefreshCw size={17}/>:<Download size={17}/>}
         {busy?"Consultando…":id?"Consultar cambios":"Importar datos"}
       </button>
-      <span className="text-xs">Bambu Lab · SUNLU · eSUN · ELEGOO · Prusament</span>
+      <span className="text-xs">Polymaker · Bambu Lab · SUNLU · eSUN · ELEGOO · Prusament</span>
     </div>
     {message && <p role="status">{message}</p>}
     <details>

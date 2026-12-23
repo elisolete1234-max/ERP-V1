@@ -22,7 +22,7 @@ export async function POST(request:Request) {
     return fail("Revisa el enlace y el texto.",400);
   let page:URL;
   try { page=officialPage(input.url); }
-  catch { return fail("Usa el enlace HTTPS de una ficha oficial de Bambu Lab, SUNLU, eSUN, ELEGOO o Prusament.",400); }
+  catch { return fail("Usa el enlace HTTPS de una ficha oficial de Polymaker, Bambu Lab, SUNLU, eSUN, ELEGOO o Prusament.",400); }
   try {
     const choices=input.text.trim() ? parseOfficial(page,input.text,true) : await fetchOfficial(page.href);
     const existing = await rows<{official_sku:string;codigo:string;marca:string;id:string}>(

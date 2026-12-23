@@ -7,6 +7,7 @@ for (const [brand,domains] of Object.entries({
   eSUN:["esun3d.com","www.esun3d.com","esun3dstore.com","www.esun3dstore.com","store.esun3d.com"],
   ELEGOO:["elegoo.com","www.elegoo.com","eu.elegoo.com","es.elegoo.com","us.elegoo.com","uk.elegoo.com"],
   Prusament:["prusament.com","www.prusament.com","www.prusa3d.com","prusa3d.com"],
+  Polymaker:["eu-wholesale.polymaker.com","polymaker.com","www.polymaker.com","eu.polymaker.com","us.polymaker.com","shop.polymaker.com"],
 })) for (const host of domains) hosts.set(host,brand);
 
 export function officialPage(raw:string) {
@@ -111,7 +112,7 @@ export function parseOfficial(url:URL,html:string,manual=false) {
       if (type==="application/ld+json") {
         for (const item of array(data)) nodes.push(item,...array(item["@graph"]));
       } else {
-        const options=array(Array.isArray(data)?data:object(data).variants);
+        const options=array(Array.isArray(data)?data:object(data).variants ?? object(object(data).product).variants);
         if (!shop.length && options[0]?.id && options[0]?.sku && options[0]?.title) shop=options;
       }
     } catch { /* A broken widget must not invalidate the other metadata. */ }
@@ -165,7 +166,8 @@ export function parseOfficial(url:URL,html:string,manual=false) {
     const params=page ? new URL(page).searchParams : null;
     const id=params?.get("variant") || params?.get("id");
     const detail=shop.find(x=>id && String(x.id)===id) ?? {};
-    const name=text(detail.name || candidate.name || title);
+    const optionTitle=text(detail.title);
+    const name=text(detail.name || candidate.name || (optionTitle ? title+" - "+optionTitle : title));
     const parts=text(detail.title || name.slice(name.startsWith(title)?title.length:0).replace(/^\s*[-–:]\s*/,"")).split(/\s*\/\s*/);
     const rawColor=parts.find(v=>v && !weight(v) && !/refill|spool|bobina|rfid|^\d|^pla\b|^petg\b/i.test(v));
     const literal=manual ? html.match(/(?:color|colour)\s*:\s*([^\n;]+)/i)?.[1] : "";
@@ -182,11 +184,13 @@ export function parseOfficial(url:URL,html:string,manual=false) {
       manual ? html.match(/(\d+(?:[.,]\d{1,2})?)\s*€/i)?.[1].replace(",",".") || "" : "";
     const availability=text(offer.availability).split("/").pop();
     const supply=availability==="InStock"?"Disponible":availability==="OutOfStock"?"Agotado":availability==="Discontinued"?"Dado de baja":"";
-    const image=object(detail.featured_image).src || (candidate!==product?candidate.image:null) || (candidates.length===1?(object(baseImage).url || baseImage || meta("og:image")):null);
+    const image=object(detail.featured_image).src || object(detail.featured_media).src || (candidate!==product?candidate.image:null) || (candidates.length===1?(object(baseImage).url || baseImage || meta("og:image")):null);
+    const cleanColor=color.replace(/#[a-f\d]{6}\b/i,"").trim() || color;
+    const diameter=optionTitle.match(/\b(1[.,]75|2[.,]85|3[.,]00)\s*mm\b/i)?.[1]?.replace(",",".");
     const purchase=page && hosts.get(new URL(page).hostname)===brand ? page : url.href;
     const fields: Record<string,string> = {
-      ...base, nombre:name, nombreComercial:name, marca:brand, official_sku:sku, color:color.slice(0,80),
-      color_hex:hex, colorBase:color.replace(/\s*\(\d+\)$/,""), pesoSpoolG:grams, datasheet_url:datasheet, sample_url:link(image,url),
+      ...base, diametroMm:diameter || base.diametroMm, nombre:name, nombreComercial:name, marca:brand, official_sku:sku, color:cleanColor.slice(0,80),
+      color_hex:hex, colorBase:cleanColor.replace(/\s*\(\d+\)$/,""), pesoSpoolG:grams, datasheet_url:datasheet, sample_url:link(image,url),
       official_url:purchase, purchase_url:price || offer.url ? purchase:"", purchase_price:price, supply_status:supply,
       precioKg:price && Number(grams)>0?(Number(price)*1000/Number(grams)).toFixed(2):"",
     };
