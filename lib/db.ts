@@ -703,6 +703,11 @@ async function createSchema() {
     CREATE TABLE IF NOT EXISTS suppliers (
       id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, contact TEXT NOT NULL, notes TEXT
     );
+    CREATE TABLE IF NOT EXISTS product_designs (
+      product_id TEXT PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+      source TEXT NOT NULL, website TEXT NOT NULL, author TEXT NOT NULL,
+      license TEXT NOT NULL, dimensions TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS workshop_files (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, product_id TEXT REFERENCES products(id),
       mime TEXT NOT NULL, content BLOB NOT NULL, created_at TEXT NOT NULL

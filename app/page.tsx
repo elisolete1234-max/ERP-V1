@@ -2070,7 +2070,7 @@ export default async function Home({
                 </div>
               </div>
               <div className="table-wrap table-scroll mt-5">
-                <ManufacturingInlineTable manufacturingOrders={filteredManufacturing} canViewCosts={canViewCosts} canManage={canPerformAction(currentUser, "edit_manufacturing")} />
+                <ManufacturingInlineTable manufacturingOrders={filteredManufacturing} canViewCosts={canViewCosts} canManage={canPerformAction(currentUser, "edit_manufacturing")} canEditDesign={canEditProductTechnical} />
               </div>
             </div>
             </div>

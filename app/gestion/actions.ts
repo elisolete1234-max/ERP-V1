@@ -3,8 +3,20 @@ import { randomUUID } from "node:crypto";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requirePermission } from "@/lib/auth";
-import { row, run } from "@/lib/db";
-import { convertRequest, labor, schedule } from "@/lib/workshop";
+import { row, run, transaction } from "@/lib/db";
+import { convertRequest, labor, schedule, saveDesign } from "@/lib/workshop";
+
+async function saveVersion(product: string, file: File) {
+  await requirePermission("product:editTechnical");
+  if (!file.size || file.size > 3000000 || !/[.](stl|3mf)$/i.test(file.name) ||
+      !(await row("SELECT id FROM products WHERE id=? AND activo=1", product)))
+    throw new Error("Archivo no válido.");
+  await run(
+    "INSERT INTO workshop_files(id,name,product_id,mime,content,created_at) VALUES(?,?,?,?,?,?)",
+    randomUUID(), file.name, product, "application/octet-stream",
+    Buffer.from(await file.arrayBuffer()), new Date().toISOString(),
+  );
+}
 
 export async function save(form: FormData) {
   const val = (k: string) => String(form.get(k) ?? "").trim();
@@ -21,9 +33,20 @@ export async function save(form: FormData) {
     "/gestion?tab=" +
     encodeURIComponent(tab) +
     "&month=" +
-    encodeURIComponent(month);
+    encodeURIComponent(month) +
+    (tab === "ficha" ? "&product=" + encodeURIComponent(id) : "");
   try {
     switch (tab) {
+      case "ficha": {
+        const file = form.get("file");
+        await transaction(async () => {
+          await saveDesign(id, form);
+          if (file instanceof File && file.size > 0) await saveVersion(id, file);
+        });
+        revalidatePath("/tienda");
+        revalidatePath("/");
+        break;
+      }
       case "pedidos": {
         await requirePermission("create_order");
         if (val("command") === "convert") {
@@ -132,25 +155,9 @@ export async function save(form: FormData) {
         break;
       }
       case "modelos": {
-        await requirePermission("product:editTechnical");
         const file = form.get("file");
-        if (
-          !(file instanceof File) ||
-          !file.size ||
-          file.size > 3000000 ||
-          !/[.](stl|3mf)$/i.test(file.name) ||
-          !(await row("SELECT id FROM products WHERE id=?", val("product")))
-        )
-          throw new Error();
-        await run(
-          "INSERT INTO workshop_files(id,name,product_id,mime,content,created_at) VALUES(?,?,?,?,?,?)",
-          randomUUID(),
-          file.name,
-          val("product"),
-          "application/octet-stream",
-          Buffer.from(await file.arrayBuffer()),
-          new Date().toISOString(),
-        );
+        if (!(file instanceof File)) throw new Error();
+        await saveVersion(val("product"), file);
         break;
       }
       default:

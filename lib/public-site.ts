@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rows, run, transaction } from "./db";
 
 export type StoreLine = {
+  dimensions?: string;
   productId: string;
   name: string;
   quantity: number;
@@ -9,6 +10,7 @@ export type StoreLine = {
   iva: number;
 };
 export type PublicStoreProduct = {
+  dimensions: string;
   id: string;
   codigo: string;
   nombre: string;
@@ -87,6 +89,7 @@ export async function createPublicQuoteRequest(input: {
           product.pvp <= 0 ||
           product.pvp !== line.price ||
           product.iva !== line.iva ||
+          product.dimensions !== (line.dimensions ?? "") ||
           !Number.isInteger(line.quantity) ||
           line.quantity < 1 ||
           line.quantity > 999 ||
@@ -95,6 +98,7 @@ export async function createPublicQuoteRequest(input: {
           throw new Error("Revisa el carrito.");
         items.push({
           productId: product.id,
+          dimensions: product.dimensions,
           name: product.nombre,
           quantity: line.quantity,
           unitPrice: product.pvp,
@@ -128,6 +132,7 @@ export async function createPublicQuoteRequest(input: {
 
 export async function getPublicStoreProducts() {
   const products = await rows<{
+    dimensions: string | null;
     id: string;
     codigo: string;
     nombre: string;
@@ -139,8 +144,8 @@ export async function getPublicStoreProducts() {
     categoria_publica: string | null;
     destacado: number;
   }>(
-    `SELECT id, codigo, nombre, iva_porcentaje, descripcion_publica, imagen_url, galeria_imagenes, pvp, categoria_publica, destacado
-     FROM products
+    `SELECT id, codigo, nombre, iva_porcentaje, descripcion_publica, imagen_url, galeria_imagenes, pvp, categoria_publica, destacado, d.dimensions
+     FROM products LEFT JOIN product_designs d ON d.product_id=products.id
      WHERE activo = 1
        AND visible_en_tienda = 1
      ORDER BY destacado DESC, orden_tienda ASC, nombre ASC`,
@@ -149,6 +154,7 @@ export async function getPublicStoreProducts() {
   return products.map((product) => ({
     id: product.id,
     codigo: product.codigo,
+    dimensions: product.dimensions || "",
     nombre: product.nombre,
     descripcionPublica:
       product.descripcion_publica ||

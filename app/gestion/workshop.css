@@ -1,3 +1,17 @@
+.office .sheet-editor {
+  display: grid;
+  gap: 1.5rem;
+  grid-template-columns: minmax(0,1fr);
+}
+.office .design-sheet input.sr-only {
+  width: 1px;
+  min-height: 0;
+  padding: 0;
+}
+.office .design-sheet button[value="hide"] {
+  background: #fff0f3;
+  color: #a41640;
+}
 .office {
   font-size: 0.9375rem;
   overflow-wrap: anywhere;

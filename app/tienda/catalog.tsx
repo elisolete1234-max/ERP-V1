@@ -177,6 +177,7 @@ export default function Catalog({
               {p.destacado ? " · Destacado" : ""}
             </p>
             <h3 className="text-xl font-bold">{p.nombre}</h3>
+            {p.dimensions && <p className="text-sm font-medium">Medidas: {p.dimensions}</p>}
             <p className="text-slate-600 mb-2">{p.descripcionPublica}</p>
             {p.pvp > 0 ? (
               <div className="mt-auto">
@@ -220,7 +221,7 @@ export default function Catalog({
                 key={p.id}
                 className="flex flex-wrap gap-3 items-center border-b border-slate-200 pb-2"
               >
-                <strong className="mr-auto">{p.nombre}</strong>
+                <strong className="mr-auto">{p.nombre}{p.dimensions && " · " + p.dimensions}</strong>
                 <button
                   type="button"
                   className="button-secondary"
@@ -254,6 +255,7 @@ export default function Catalog({
               value={JSON.stringify(
                 lines.map((p) => ({
                   id: p.id,
+                  dimensions: p.dimensions,
                   quantity: counts[p.id],
                   price: p.pvp,
                   iva: p.iva,

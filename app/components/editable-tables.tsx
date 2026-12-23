@@ -3034,10 +3034,12 @@ export function ProductsInlineTable({
 
 export function ManufacturingInlineTable({
   manufacturingOrders,
+  canEditDesign = false,
   canViewCosts = true,
   canManage = true,
 }: {
   manufacturingOrders: ManufacturingOrder[];
+  canEditDesign?: boolean;
   canViewCosts?: boolean;
   canManage?: boolean;
 }) {
@@ -3121,6 +3123,7 @@ export function ManufacturingInlineTable({
                     <span className="secondary-line">
                       {order.pedido_codigo ? `Pedido ${order.pedido_codigo}` : "Reposicion para stock"}
                     </span>
+                    {canEditDesign && <a className="odoo-link" href={"/gestion?tab=ficha&product="+encodeURIComponent(order.producto_id)}>Diseño y tienda</a>}
                     {renderMaterialSummary({
                       codigo: order.material_codigo,
                       nombre: order.material_nombre,

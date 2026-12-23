@@ -6,7 +6,7 @@ import { formatMaterialDisplay } from "../lib/display-format";
 import nodemailer from "nodemailer";
 import {sendPasswordResetEmail} from "../lib/email";
 import { createPublicQuoteRequest, getPublicStoreProducts } from "../lib/public-site";
-import { convertRequest, labor, schedule } from "../lib/workshop";
+import { convertRequest, labor, schedule, saveDesign } from "../lib/workshop";
 import { net } from "../lib/pricing";
 import { db, row, rows, run } from "../lib/db";
 import {
@@ -291,6 +291,37 @@ test("las vistas parciales conservan pedidos y facturas sin cargar otros módulo
   assert.deepEqual((await getAppSnapshot("impresoras", true)).manufacturingOrders, full.manufacturingOrders);
   assert.deepEqual((await getAppSnapshot("pedidos")).orders, full.orders);
   assert.deepEqual((await getAppSnapshot("facturas")).invoices, full.invoices);
+});
+
+test("taller guarda el diseño privado, publica medidas y retira sin borrar el producto", async () => {
+  const {productId} = await setupSingleProductFixture();
+  const admin = await createInitialAdmin({nombre:"Admin",email:"admin@example.test",password:"Ejemplo123"});
+  const form = new FormData();
+  for (const [k,v] of Object.entries({
+    source:"Archivo descargado",link:"https://example.test/privado",website:"Sitio privado",
+    author:"Autor privado",license:"Permiso privado",dimensions:"14 × 8 cm",category:"Piezas",
+    description:"Muestra",imagenUrl:"",galeriaImagenes:"",pvp:"19.95",intent:"save"
+  })) form.set(k,v);
+  const submit = () => withMockUser(buildUser("ADMIN",admin),()=>saveDesign(productId,form));
+  await assert.rejects(withMockUser(buildUser("DISENADOR"),()=>saveDesign(productId,form)));
+  await submit();
+  assert.deepEqual(await getPublicStoreProducts(),[]);
+  form.set("intent","publish");
+  await submit();
+  const [piece] = await getPublicStoreProducts();
+  assert.equal(piece.dimensions,"14 × 8 cm");
+  assert.equal(piece.pvp,19.95);
+  assert.doesNotMatch(JSON.stringify(piece),/privado|descargado/i);
+  const contact = {nombre:"Tienda", email:"pedido@example.test", mensaje:"Color verde"};
+  const line = {id:productId,price:piece.pvp,iva:piece.iva,quantity:1};
+  await assert.rejects(createPublicQuoteRequest({...contact,cart:JSON.stringify([{...line,dimensions:"Otra"}])}));
+  const request = await createPublicQuoteRequest({...contact,cart:JSON.stringify([{...line,dimensions:piece.dimensions}])});
+  const order = await withMockUser(buildUser("ADMIN",admin),()=>convertRequest(request,"new"));
+  assert.match((await row<{observaciones:string}>("SELECT observaciones FROM orders WHERE id=?",order))!.observaciones,/14 × 8 cm/);
+  form.set("intent","hide");
+  await submit();
+  assert.deepEqual(await getPublicStoreProducts(),[]);
+  assert.ok(await row("SELECT id FROM products WHERE activo=1 AND id=?",productId));
 });
 
 test("tienda: catálogo público, protección de precio, IVA y conversión única", async () => {

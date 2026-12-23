@@ -7,17 +7,63 @@ import {
   type AppPermission,
 } from "./auth";
 import { row, run, transaction } from "./db";
-import { createOrderRecord } from "./erp-service";
+import { createOrderRecord, updateProductRecord } from "./erp-service";
 import type { StoreLine } from "./public-site";
 
 export const tabs = {
   taller: ["Taller", "edit_manufacturing"],
+  ficha: ["Diseño y tienda", "product:editTechnical"],
   pedidos: ["Pedidos web", "create_order"],
   costes: ["Costes y sueldos", "view_costs"],
   agenda: ["Agenda y averías", "maintain_printer"],
   modelos: ["Modelos 3D", "product:editTechnical"],
   proveedores: ["Proveedores", "restock_material"],
 } as const satisfies Record<string, readonly [string, AppPermission]>;
+
+export const designSources = ["Sin especificar", "Diseño propio", "Web", "Archivo descargado", "Cliente", "Colaboración", "Otro"];
+
+export async function saveDesign(id: string, form: FormData) {
+  const actor = await requirePermission("product:editTechnical");
+  const field = (key: string, limit: number) => {
+    const value = form.get(key);
+    if (typeof value !== "string" || value.length > limit) throw new Error("Ficha incompleta.");
+    return value.trim();
+  };
+  const source = field("source", 60);
+  const link = field("link", 2048);
+  const intent = field("intent", 16);
+  if (!designSources.includes(source) || !["save", "publish", "hide"].includes(intent))
+    throw new Error("Revisa la ficha.");
+  if (link && !/^https?:\/\//i.test(link)) throw new Error("Enlace no válido.");
+  if (link) {
+    const url = new URL(link);
+    if (url.username || url.password) throw new Error("Enlace no válido.");
+  }
+  let pvp: number | undefined;
+  if (form.has("pvp")) {
+    await requirePermission("product:editFinancial");
+    const price = field("pvp", 12);
+    if (!/^\d{1,7}(\.\d{1,2})?$/.test(price)) throw new Error("Precio no válido.");
+    pvp = Number(price);
+  }
+  return transaction(async () => {
+    const product = await row<{ visible_en_tienda:number }>(
+      "SELECT visible_en_tienda FROM products WHERE id=? AND activo=1", id);
+    if (!product || (intent === "save" && product.visible_en_tienda))
+      throw new Error("Revisa el estado de publicación.");
+    await updateProductRecord({
+      id, pvp, enlaceModelo:link, visibleEnTienda:intent === "publish",
+      descripcionPublica:field("description", 2000), categoriaPublica:field("category", 100),
+      imagenUrl:field("imagenUrl", 2048), galeriaImagenes:field("galeriaImagenes", 16000),
+    });
+    await run(`INSERT INTO product_designs(product_id,source,website,author,license,dimensions)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(product_id) DO UPDATE SET source=excluded.source,
+      website=excluded.website, author=excluded.author, license=excluded.license, dimensions=excluded.dimensions`,
+      id, source, field("website",120), field("author",120), field("license",250), field("dimensions",100));
+    await logAuditEvent({userId:actor.id,userEmail:actor.email,action:"design_"+intent,
+      entityType:"product",entityId:id,summary:"Ficha de diseño y tienda: "+intent});
+  });
+}
 
 export async function convertRequest(
   id: string,
@@ -74,7 +120,7 @@ export async function convertRequest(
     const orderId = await createOrderRecord({
       clienteId: customer,
       lines: lines.length ? lines : [custom!],
-      observaciones: quote.mensaje,
+      observaciones: [quote.mensaje, ...lines.filter(l => l.dimensions).map(l => l.name + ": " + l.dimensions)].join("\n"),
     });
     await run(
       "UPDATE public_quote_requests SET estado='CONVERTIDA' WHERE id=?",

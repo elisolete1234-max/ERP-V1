@@ -8,6 +8,7 @@ import { euros, net } from "@/lib/pricing";
 import type { StoreLine } from "@/lib/public-site";
 import { SubmitButton } from "../components/form-ui";
 import { save } from "./actions";
+import { DesignSheet } from "./design-sheet";
 import "./workshop.css";
 
 type Tab = keyof typeof tabs;
@@ -38,12 +39,12 @@ async function productSelect() {
     </label>
   );
 }
-async function WorkshopBoard() {
+async function WorkshopBoard({ canEdit }: { canEdit: boolean }) {
   const [machines, jobs, events] = await Promise.all([
     rows<{nombre:string; estado:string; id:string}>(
       "SELECT id,nombre,estado FROM printers WHERE activo=1 ORDER BY nombre"),
-    rows<{codigo:string; estado:string; cantidad:number; nombre:string; impresora:string|null}>(
-      `SELECT m.codigo,m.estado,m.cantidad,p.nombre,pr.nombre AS impresora
+    rows<{codigo:string; estado:string; cantidad:number; nombre:string; impresora:string|null; producto_id:string}>(
+      `SELECT m.codigo,m.estado,m.cantidad,m.producto_id,p.nombre,pr.nombre AS impresora
        FROM manufacturing_orders m JOIN products p ON p.id=m.producto_id
        LEFT JOIN printers pr ON pr.id=m.impresora_id
        WHERE m.estado NOT IN ('COMPLETADA','CANCELADA') ORDER BY m.codigo`),
@@ -59,6 +60,7 @@ async function WorkshopBoard() {
       {jobs.map(j => <article key={j.codigo}>
         <strong>{j.codigo} · {j.nombre} × {j.cantidad}</strong>
         <p>{j.impresora || "Sin asignar"} · {j.estado.replaceAll("_"," ")}</p>
+        {canEdit && <Link href={"/gestion?tab=ficha&product="+encodeURIComponent(j.producto_id)}>Diseño y tienda</Link>}
       </article>)}
     </section>
     <section className="space-y-3">
@@ -118,6 +120,7 @@ async function Inbox() {
               <p key={l.productId}>
                 {l.quantity} × {l.name} · {euros(l.unitPrice)} / ud · IVA{" "}
                 {l.iva}%
+                {l.dimensions && " · " + l.dimensions}
               </p>
             ))}
             {!!lines.length && (
@@ -527,11 +530,11 @@ async function Suppliers() {
 export default async function Workshop({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; month?: string; status?: string }>;
+  searchParams: Promise<{ tab?: string; month?: string; status?: string; product?: string }>;
 }) {
   const user = await getCurrentUser();
   if (!user) redirect("/");
-  const { tab, month, status } = await searchParams;
+  const { tab, month, status, product } = await searchParams;
   const available = (Object.keys(tabs) as Tab[]).filter(
     (key) =>
       canPerformAction(user, tabs[key][1]) ||
@@ -565,10 +568,13 @@ export default async function Workshop({
         >
           {status === "ok"
             ? "Cambios guardados."
+            : active === "ficha"
+            ? "No se guardó la ficha. Revisa el enlace, el precio y el archivo (STL o 3MF hasta 3 MB)."
             : "No se pudo guardar. Revisa los datos, el estado o los horarios coincidentes."}
         </p>
       )}
-      {active === "taller" && <WorkshopBoard />}
+      {active === "taller" && <WorkshopBoard canEdit={available.includes("ficha")} />}
+      {active === "ficha" && <DesignSheet id={product} financial={canPerformAction(user,"product:editFinancial")} />}
       {active === "pedidos" && <Inbox />}
       {active === "agenda" && (
         <Agenda
