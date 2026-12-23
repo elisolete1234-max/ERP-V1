@@ -44,8 +44,9 @@ async function WorkshopBoard({ canEdit }: { canEdit: boolean }) {
     rows<{nombre:string; estado:string; id:string}>(
       "SELECT id,nombre,estado FROM printers WHERE activo=1 ORDER BY nombre"),
     rows<{codigo:string; estado:string; cantidad:number; nombre:string; impresora:string|null; producto_id:string}>(
-      `SELECT m.codigo,m.estado,m.cantidad,m.producto_id,p.nombre,pr.nombre AS impresora
+      `SELECT m.codigo,m.estado,m.cantidad,m.producto_id,p.nombre || COALESCE(' · ' || v.size || ' · ' || v.color,'') AS nombre,pr.nombre AS impresora
        FROM manufacturing_orders m JOIN products p ON p.id=m.producto_id
+       LEFT JOIN order_lines l ON l.id=m.linea_pedido_id LEFT JOIN product_variants v ON v.id=l.variant_id
        LEFT JOIN printers pr ON pr.id=m.impresora_id
        WHERE m.estado NOT IN ('COMPLETADA','CANCELADA') ORDER BY m.codigo`),
     rows<{id:string; nombre:string; kind:string; start_at:string}>(
@@ -117,7 +118,7 @@ async function Inbox() {
               {[q.cantidad, q.material, q.mensaje].filter(Boolean).join(" · ")}
             </p>
             {lines.map((l) => (
-              <p key={l.productId}>
+              <p key={l.variantId || l.productId}>
                 {l.quantity} × {l.name} · {euros(l.unitPrice)} / ud · IVA{" "}
                 {l.iva}%
                 {l.dimensions && " · " + l.dimensions}
@@ -569,7 +570,7 @@ export default async function Workshop({
           {status === "ok"
             ? "Cambios guardados."
             : active === "ficha"
-            ? "No se guardó la ficha. Revisa el enlace, el precio y el archivo (STL o 3MF hasta 3 MB)."
+            ? "No se guardó la ficha. Revisa las combinaciones, los importes, el enlace y el archivo (STL o 3MF hasta 3 MB). Si la ficha cambió, vuelve a abrirla."
             : "No se pudo guardar. Revisa los datos, el estado o los horarios coincidentes."}
         </p>
       )}

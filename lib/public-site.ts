@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rows, run, transaction } from "./db";
 
 export type StoreLine = {
+  variantId?: string;
   dimensions?: string;
   productId: string;
   name: string;
@@ -10,6 +11,7 @@ export type StoreLine = {
   iva: number;
 };
 export type PublicStoreProduct = {
+  variants: {id:string;size:string;color:string;price:number}[];
   dimensions: string;
   id: string;
   codigo: string;
@@ -84,24 +86,29 @@ export async function createPublicQuoteRequest(input: {
       const catalog = await getPublicStoreProducts();
       for (const line of cart) {
         const product = catalog.find((p) => p.id === line.id);
+        const variant = product?.variants.find(v => v.id === line.variantId);
+        const price = variant?.price ?? product?.pvp ?? 0;
+        const dimensions = variant ? variant.size + " · " + variant.color : product?.dimensions;
         if (
           !product ||
-          product.pvp <= 0 ||
-          product.pvp !== line.price ||
+          ((product.variants.length || line.variantId != null) && !variant) ||
+          price <= 0 ||
+          price !== line.price ||
           product.iva !== line.iva ||
-          product.dimensions !== (line.dimensions ?? "") ||
+          dimensions !== (line.dimensions ?? "") ||
           !Number.isInteger(line.quantity) ||
           line.quantity < 1 ||
           line.quantity > 999 ||
-          items.some((i) => i.productId === line.id)
+          items.some((i) => i.productId === line.id && i.variantId === variant?.id)
         )
           throw new Error("Revisa el carrito.");
         items.push({
           productId: product.id,
-          dimensions: product.dimensions,
+          variantId: variant?.id,
+          dimensions,
           name: product.nombre,
           quantity: line.quantity,
-          unitPrice: product.pvp,
+          unitPrice: price,
           iva: product.iva,
         });
       }
@@ -151,7 +158,19 @@ export async function getPublicStoreProducts() {
      ORDER BY destacado DESC, orden_tienda ASC, nombre ASC`,
   );
 
+  const options = new Map<string,PublicStoreProduct["variants"]>();
+  if (products.length) {
+    const variants = await rows<{product_id:string;id:string;size:string;color:string;price:number}>(
+      `SELECT v.product_id,v.id,v.size,v.color,v.price FROM product_variants v JOIN products p ON p.id=v.product_id
+       WHERE v.active=1 AND p.activo=1 AND p.visible_en_tienda=1 ORDER BY v.rowid`);
+    for (const {product_id,...variant} of variants) {
+      const group = options.get(product_id) ?? [];
+      group.push(variant);
+      options.set(product_id,group);
+    }
+  }
   return products.map((product) => ({
+    variants: options.get(product.id) ?? [],
     id: product.id,
     codigo: product.codigo,
     dimensions: product.dimensions || "",

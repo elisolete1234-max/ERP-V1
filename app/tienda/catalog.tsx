@@ -40,6 +40,15 @@ function Gallery({ product: p }: { product: PublicStoreProduct }) {
   );
 }
 
+function offers(product: PublicStoreProduct): Array<{
+  id:string; productId:string; variantId?:string; nombre:string; dimensions:string; pvp:number; iva:number;
+}> {
+  const { id, variants, nombre, dimensions, pvp, iva } = product;
+  return variants.length ? variants.map(v => ({
+    id:v.id, productId:id, variantId:v.id, nombre, dimensions:v.size+" · "+v.color, pvp:v.price, iva,
+  })) : [{id, productId:id, variantId:undefined, nombre, dimensions, pvp, iva}];
+}
+
 export default function Catalog({
   products,
 }: {
@@ -49,8 +58,10 @@ export default function Catalog({
   const [search, find] = useState("");
   const [category, choose] = useState("");
   const [counts, set] = useState<Record<string, number>>({});
+  const [picked, pick] = useState<Record<string,string>>({});
+  const stock = useMemo(() => products.flatMap(offers),[products]);
   const { lines, gross, base, units } = useMemo(() => {
-    const lines = products.filter((p) => counts[p.id] > 0);
+    const lines = stock.filter((p) => counts[p.id] > 0);
     let cents = 0, base = 0, units = 0;
     for (const p of lines) {
       const quantity = counts[p.id];
@@ -59,7 +70,7 @@ export default function Catalog({
       units += quantity;
     }
     return { lines, gross: cents / 100, base, units };
-  }, [products, counts]);
+  }, [stock, counts]);
   const categories = useMemo(
     () => [...new Set(products.map((p) => p.categoriaPublica))],
     [products],
@@ -166,12 +177,17 @@ export default function Catalog({
         </p>
       )}
       <div className="grid gap-7 sm:grid-cols-2 lg:grid-cols-3">
-        {matches.map((p) => (
+        {matches.map((product) => {
+          const options = product.variants;
+          const choice = options.find(v=>v.id===picked[product.id]) ?? options[0];
+          const p = choice ? {...product, id:choice.id, pvp:choice.price, dimensions:""} : product;
+          const chooseVariant = (id:string) => pick(old=>({...old,[product.id]:id}));
+          return (
           <article
-            key={p.id}
+            key={product.id}
             className="min-w-0 flex flex-col gap-2 [overflow-wrap:anywhere]"
           >
-            <Gallery product={p} />
+            <Gallery product={product} />
             <p className="text-sm text-teal-700 font-semibold">
               {p.categoriaPublica}
               {p.destacado ? " · Destacado" : ""}
@@ -179,9 +195,24 @@ export default function Catalog({
             <h3 className="text-xl font-bold">{p.nombre}</h3>
             {p.dimensions && <p className="text-sm font-medium">Medidas: {p.dimensions}</p>}
             <p className="text-slate-600 mb-2">{p.descripcionPublica}</p>
+            {choice && <div className="grid grid-cols-2 gap-2 text-sm">
+              <label className="min-w-0">Tamaño
+                <select aria-label="Tamaño" className="input" value={choice.size} onChange={event=>{
+                  const sameSize = options.filter(v=>v.size===event.target.value);
+                  chooseVariant((sameSize.find(v=>v.color===choice.color) ?? sameSize[0]).id);
+                }}>
+                  {[...new Set(options.map(v=>v.size))].map(size=><option key={size}>{size}</option>)}
+                </select>
+              </label>
+              <label className="min-w-0">Color
+                <select aria-label="Color" className="input" value={choice.id} onChange={event=>chooseVariant(event.target.value)}>
+                  {options.filter(v=>v.size===choice.size).map(v=><option key={v.id} value={v.id}>{v.color}</option>)}
+                </select>
+              </label>
+            </div>}
             {p.pvp > 0 ? (
               <div className="mt-auto">
-                <strong className="text-xl">{euros(p.pvp)}</strong> IVA incluido
+                <strong className="text-xl" aria-live="polite">{euros(p.pvp)}</strong> IVA incluido
                 <p className="text-sm mb-3">
                   {euros(net(p.pvp, p.iva))} sin IVA · IVA {p.iva}%
                 </p>
@@ -202,7 +233,7 @@ export default function Catalog({
               </a>
             )}
           </article>
-        ))}
+        )})}
       </div>
       <div
         id="cesta"
@@ -254,7 +285,8 @@ export default function Catalog({
               type="hidden"
               value={JSON.stringify(
                 lines.map((p) => ({
-                  id: p.id,
+                  id: p.productId,
+                  variantId: p.variantId,
                   dimensions: p.dimensions,
                   quantity: counts[p.id],
                   price: p.pvp,

@@ -324,6 +324,56 @@ test("taller guarda el diseño privado, publica medidas y retira sin borrar el p
   assert.ok(await row("SELECT id FROM products WHERE activo=1 AND id=?",productId));
 });
 
+test("variantes: dos combinaciones, coste histórico, stock, fabricación y precio web", async () => {
+  const {productId} = await setupSingleProductFixture();
+  const admin = await createInitialAdmin({nombre:"Admin",email:"admin@example.test",password:"Ejemplo123"});
+  const actor = buildUser("ADMIN",admin);
+  const form = new FormData();
+  for (const [k,v] of Object.entries({
+    source:"Diseño propio",link:"",website:"",author:"",license:"",dimensions:"",
+    category:"Piezas",description:"Muestra",imagenUrl:"",galeriaImagenes:"",intent:"publish"
+  })) form.set(k,v);
+  const small = {size:"10 cm",color:"Azul",price:12.1,cost:4};
+  const large = {size:"20 cm",color:"Rojo",price:24.2,cost:11};
+  const save = (items:typeof small[], ids:string[]=[]) => {
+    form.set("variants",JSON.stringify({items,version:JSON.stringify(ids)}));
+    return withMockUser(actor,()=>saveDesign(productId,form));
+  };
+  await assert.rejects(save([small,{...small,color:"azul"}]));
+  await assert.rejects(save([{...small,cost:-1}]));
+  await assert.rejects(withMockUser(buildUser("DISENADOR"),()=>saveDesign(productId,form)),/permisos/);
+  await save([small,large]);
+  const [product] = await getPublicStoreProducts();
+  assert.equal(product.variants.length,2);
+  assert.ok(!("cost" in product.variants[0]));
+  const cart = product.variants.map((v,i)=>({id:productId,variantId:v.id,dimensions:v.size+" · "+v.color,
+    price:v.price,quantity:i+1,iva:product.iva}));
+  const send = (lines:unknown[])=>createPublicQuoteRequest({nombre:"Tienda",email:"web@example.test",
+    mensaje:"Piezas",cart:JSON.stringify(lines)});
+  await assert.rejects(send([{...cart[0],price:1}]));
+  await assert.rejects(send([{...cart[0],variantId:undefined}]));
+  await assert.rejects(send([cart[0],cart[0]]));
+  const request = await send(cart);
+  await save([{...small,cost:8,price:18}],product.variants.map(v=>v.id));
+  await assert.rejects(send(cart));
+  const orderId = await withMockUser(actor,()=>convertRequest(request,"new"));
+  const totals = () => row<{total:number;cost:number}>(
+    "SELECT total,coste_total_pedido AS cost FROM orders WHERE id=?",orderId);
+  assert.equal((await totals())?.total,60.5);
+  assert.equal((await totals())?.cost,26);
+  await restockFinishedProduct(productId,5,"Base","A1",1);
+  await confirmOrder(orderId);
+  const jobs = (await getAppSnapshot("fabricacion")).manufacturingOrders;
+  assert.equal(jobs.length,2);
+  assert.ok(jobs.some(j=>j.producto_nombre.includes("20 cm · Rojo") && j.coste_estimado_total===22));
+  for (const job of jobs) {
+    await startManufacturingOrder(job.id);
+    await completeManufacturingOrder(job.id);
+  }
+  assert.equal((await totals())?.cost,26);
+  assert.equal((await totals())?.total,60.5);
+});
+
 test("tienda: catálogo público, protección de precio, IVA y conversión única", async () => {
   const { productId } = await setupSingleProductFixture({ pvp: 12.1, ivaPercentage: 21 });
   assert.equal((await getPublicStoreProducts()).length, 0);

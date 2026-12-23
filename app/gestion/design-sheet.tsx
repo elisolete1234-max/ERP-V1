@@ -4,6 +4,8 @@ import { designSources } from "@/lib/workshop";
 import { euros, net } from "@/lib/pricing";
 import { ProductImageFields } from "../components/product-images";
 import { save } from "./actions";
+import { listVariants } from "@/lib/variants";
+import { VariantEditor } from "./variant-editor";
 
 type Sheet = {
   nombre: string;
@@ -42,7 +44,8 @@ async function ProductPicker({ id }: { id?: string }) {
 
 export async function DesignSheet({ id, financial }: { id?: string; financial:boolean }) {
   if (!id) return <ProductPicker />;
-  const [p, files] = await Promise.all([
+  const [variants, p, files] = await Promise.all([
+    financial ? listVariants(id) : [],
     row<Sheet>(`SELECT p.nombre,p.enlace_modelo,p.descripcion_publica,p.categoria_publica,
       p.imagen_url,p.galeria_imagenes,p.visible_en_tienda,p.pvp,p.iva_porcentaje,
       d.source,d.website,d.author,d.license,d.dimensions
@@ -96,6 +99,7 @@ export async function DesignSheet({ id, financial }: { id?: string; financial:bo
           <ProductImageFields imagenUrl={p.imagen_url} galeriaImagenes={p.galeria_imagenes} productName={p.nombre} />
         </section>
       </div>
+      {financial && <VariantEditor key={JSON.stringify(variants.map(v=>v.id))} initial={variants} vat={p.iva_porcentaje}/>}
       <div className="flex gap-3 flex-wrap border-t pt-4">
         {published ? <>
           <button name="intent" value="publish">Actualizar ficha publicada</button>

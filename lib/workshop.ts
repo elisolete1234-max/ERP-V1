@@ -9,6 +9,7 @@ import {
 import { row, run, transaction } from "./db";
 import { createOrderRecord, updateProductRecord } from "./erp-service";
 import type { StoreLine } from "./public-site";
+import { saveVariants } from "./variants";
 
 export const tabs = {
   taller: ["Taller", "edit_manufacturing"],
@@ -51,6 +52,7 @@ export async function saveDesign(id: string, form: FormData) {
       "SELECT visible_en_tienda FROM products WHERE id=? AND activo=1", id);
     if (!product || (intent === "save" && product.visible_en_tienda))
       throw new Error("Revisa el estado de publicación.");
+    if (form.has("variants")) await saveVariants(id, field("variants", 50000));
     await updateProductRecord({
       id, pvp, enlaceModelo:link, visibleEnTienda:intent === "publish",
       descripcionPublica:field("description", 2000), categoriaPublica:field("category", 100),

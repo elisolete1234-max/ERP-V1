@@ -44,6 +44,7 @@ import { SubmitButton } from "./components/form-ui";
 import { PasswordField } from "./components/password-field";
 import { FilterSummary } from "./components/filter-summary";
 import { ProductImageFields } from "./components/product-images";
+import { rows as readRows } from "@/lib/db";
 import { getAppSnapshot, matchesOrderFocusCode, prioritizeOrdersByFocus } from "@/lib/erp-service";
 import { BRAND_NAME } from "@/lib/brand";
 import {
@@ -728,6 +729,17 @@ export default async function Home({
 
   const activeMaterials = materials.filter((material) => material.activo);
   const activeProducts = products.filter((product) => product.activo);
+  const orderVariants = section === "pedidos" && canCreateOrders
+    ? await readRows<{id:string; product_id:string; size:string; color:string; price:number}>(
+        "SELECT id,product_id,size,color,price FROM product_variants WHERE active=1 ORDER BY rowid")
+    : [];
+  const orderOptions = activeProducts.flatMap(p => {
+    const options = orderVariants.filter(v => v.product_id === p.id);
+    const title = p.codigo + " · " + p.nombre;
+    return options.length ? options.map(v => ({
+      id:p.id+"|"+v.id, label:title+" · "+v.size+" · "+v.color+" · "+currency(v.price)
+    })) : [{id:p.id,label:title}];
+  });
   const activeCustomers = customers.filter((customer) => customer.activo);
   const activePrinters = printers.filter((printer) => printer.activo);
   const lowStockMaterials = activeMaterials.filter((material) => material.stock_actual_g <= material.stock_minimo_g);
@@ -1560,10 +1572,8 @@ export default async function Home({
                     <Field label="Producto">
                       <select name={`producto_${index}`} className="input" defaultValue="">
                       <option value="">Producto linea {index}</option>
-                      {activeProducts.map((product) => (
-                        <option key={product.id} value={product.id}>
-                          {product.codigo} · {product.nombre}
-                        </option>
+                      {orderOptions.map(option => (
+                        <option key={option.id} value={option.id}>{option.label}</option>
                       ))}
                       </select>
                     </Field>
@@ -1917,12 +1927,11 @@ export default async function Home({
                                 const line = order.lineas[index - 1];
                                 return (
                                   <div key={`${order.id}-line-${index}`} className="grid gap-3 lg:grid-cols-[1.45fr_0.55fr_0.8fr]">
-                                    <select name={`producto_${index}`} className="input" defaultValue={line?.producto_id ?? ""}>
+                                    <select name={`producto_${index}`} className="input" defaultValue={line?.variant_id ? line.producto_id+"|"+line.variant_id : line?.producto_id ?? ""}>
                                       <option value="">Producto linea {index}</option>
-                                      {products.map((product) => (
-                                        <option key={product.id} value={product.id}>
-                                          {product.codigo} · {product.nombre}
-                                        </option>
+                                      {line && <option value={line.variant_id ? line.producto_id+"|"+line.variant_id : line.producto_id}>{line.producto_nombre}</option>}
+                                      {orderOptions.map(option => (
+                                        <option key={option.id} value={option.id}>{option.label}</option>
                                       ))}
                                     </select>
                                     <input name={`cantidad_${index}`} type="number" min="0" defaultValue={line?.cantidad ?? ""} className="input" />

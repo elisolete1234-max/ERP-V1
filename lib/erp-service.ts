@@ -16,6 +16,7 @@ import {
 } from "./erp-status";
 
 type LineInput = {
+  variantId?: string;
   productId: string;
   quantity: number;
   unitPrice?: number;
@@ -458,6 +459,20 @@ function draftLineCalculations(product: Awaited<ReturnType<typeof getProductOrTh
     costeTotal: costs.costeTotal,
     beneficio: costs.beneficio,
   };
+}
+
+async function priceLine(line: LineInput) {
+  const product = await getProductOrThrow(line.productId);
+  const variant = line.variantId ? await row<{price:number;cost:number}>(
+    "SELECT price,cost FROM product_variants WHERE id=? AND product_id=?",line.variantId,line.productId) : null;
+  if (line.variantId && !variant) throw new Error("La combinación no pertenece al producto.");
+  const quantity = Math.round(line.quantity);
+  const values = draftLineCalculations(product,quantity,line.unitPrice ?? variant?.price);
+  if (variant) {
+    values.costeTotal = roundMoney(variant.cost * quantity);
+    values.beneficio = roundMoney(values.precioTotalLinea - values.costeTotal);
+  }
+  return {line,values};
 }
 
 async function getMaterialComputedStock(materialId: string) {
@@ -1290,6 +1305,7 @@ export async function getAppSnapshot(section?: AppModule, detail = false) {
     codigo: string;
     pedido_id: string;
     producto_id: string;
+    variant_id: string | null;
     producto_codigo: string;
     cantidad: number;
     cantidad_desde_stock: number;
@@ -1312,12 +1328,13 @@ export async function getAppSnapshot(section?: AppModule, detail = false) {
     `SELECT
        l.*,
        p.codigo AS producto_codigo,
-       p.nombre AS producto_nombre,
+       p.nombre || COALESCE(' · ' || v.size || ' · ' || v.color,'') AS producto_nombre,
        p.tiempo_impresion_horas,
        m.nombre AS material_nombre,
        m.color AS material_color,
        m.id AS material_id
      FROM order_lines l
+     LEFT JOIN product_variants v ON v.id=l.variant_id
      JOIN products p ON p.id = l.producto_id
      JOIN materials m ON m.id = p.material_id
      ORDER BY l.codigo ASC`,
@@ -1416,6 +1433,7 @@ export async function getAppSnapshot(section?: AppModule, detail = false) {
     coste_impresora_total: number | null;
     incidencia: string | null;
     pedido_codigo: string | null;
+    variant_cost: number | null;
     producto_nombre: string;
     gramos_estimados: number;
     tiempo_impresion_horas: number;
@@ -1434,14 +1452,15 @@ export async function getAppSnapshot(section?: AppModule, detail = false) {
     `SELECT
        mo.*,
        o.codigo AS pedido_codigo,
-       p.nombre AS producto_nombre,
+       p.nombre || COALESCE(' · ' || v.size || ' · ' || v.color,'') AS producto_nombre,
+       v.cost AS variant_cost,
        p.gramos_estimados,
        p.tiempo_impresion_horas,
        p.coste_electricidad,
        p.coste_maquina,
        p.coste_mano_obra,
        p.coste_postprocesado,
-       p.pvp,
+       CASE WHEN v.id IS NULL THEN p.pvp ELSE l.precio_unitario END AS pvp,
        m.codigo AS material_codigo,
        m.nombre AS material_nombre,
        m.color AS material_color,
@@ -1450,11 +1469,13 @@ export async function getAppSnapshot(section?: AppModule, detail = false) {
        pr.nombre AS impresora_nombre
      FROM manufacturing_orders mo
      LEFT JOIN orders o ON o.id = mo.pedido_id
+     LEFT JOIN order_lines l ON l.id=mo.linea_pedido_id
+     LEFT JOIN product_variants v ON v.id=l.variant_id
      JOIN products p ON p.id = mo.producto_id
      LEFT JOIN materials m ON m.id = COALESCE(mo.material_id, p.material_id)
      LEFT JOIN printers pr ON pr.id = mo.impresora_id`,
   );
-  const manufacturingOrders = sortByNewest(manufacturingOrdersBase.map((order) => {
+  const manufacturingOrders = sortByNewest(manufacturingOrdersBase.map(({variant_cost, ...order}) => {
     const estadoDerivado = deriveManufacturingStatus(order);
     const tieneIncidenciaStock = order.estado === "BLOQUEADA_POR_STOCK";
     const quantity = Math.max(0, Math.round(order.cantidad));
@@ -1475,6 +1496,8 @@ export async function getAppSnapshot(section?: AppModule, detail = false) {
       machineCostTotalOverride: order.coste_impresora_total ?? null,
     });
 
+    const total = variant_cost == null ? costEstimate.costeTotal : roundMoney(quantity * variant_cost);
+    const profit = calculateProfitability({quantity,salePricePerUnit:order.pvp,totalCost:total});
     return {
       ...order,
       pedido_codigo: order.pedido_codigo ?? null,
@@ -1490,11 +1513,11 @@ export async function getAppSnapshot(section?: AppModule, detail = false) {
       coste_maquina: costEstimate.costeMaquina,
       coste_postprocesado: costEstimate.costePostprocesado,
       coste_mano_obra: costEstimate.costeManoObra,
-      coste_estimado_total: costEstimate.costeTotal,
-      coste_estimado_unitario: costEstimate.costeUnitario,
+      coste_estimado_total: total,
+      coste_estimado_unitario: variant_cost ?? costEstimate.costeUnitario,
       gramos_estimados_totales: costEstimate.gramsUsed,
-      beneficio_estimado_total: costEstimate.beneficioTotal,
-      margen_estimado_porcentaje: costEstimate.margenPorcentaje,
+      beneficio_estimado_total: profit.beneficioTotal,
+      margen_estimado_porcentaje: profit.margenPorcentaje,
       coste_warnings: costEstimate.warnings,
       estado_derivado: estadoDerivado,
       estado_badge_tone: getManufacturingStatusTone(estadoDerivado),
@@ -1797,12 +1820,13 @@ export async function getInvoicePdfData(invoiceId: string) {
        l.codigo,
        l.producto_id,
        p.codigo AS producto_codigo,
-       p.nombre AS producto_nombre,
+       p.nombre || COALESCE(' · ' || v.size || ' · ' || v.color,'') AS producto_nombre,
        l.cantidad,
        l.precio_unitario,
        l.precio_total_linea,
        l.iva_porcentaje
      FROM order_lines l
+     LEFT JOIN product_variants v ON v.id=l.variant_id
      JOIN products p ON p.id = l.producto_id
      WHERE l.pedido_id = ?
      ORDER BY l.codigo ASC`,
@@ -2657,13 +2681,7 @@ export async function createOrderRecord(input: {
   }
 
   const codigo = await nextCode("orders", "PED-");
-  const calculations = await Promise.all(
-    validLines.map(async (line) => {
-      const product = await getProductOrThrow(line.productId);
-      const values = draftLineCalculations(product, Math.round(line.quantity), line.unitPrice);
-      return { line, values };
-    }),
-  );
+  const calculations = await Promise.all(validLines.map(priceLine));
 
   const costeTotalPedido = roundMoney(
     calculations.reduce((sum, item) => sum + item.values.costeTotal, 0),
@@ -2701,12 +2719,13 @@ export async function createOrderRecord(input: {
     for (const item of calculations) {
       await run(
         `INSERT INTO order_lines
-          (id, codigo, pedido_id, producto_id, cantidad, cantidad_desde_stock, cantidad_a_fabricar, precio_unitario, precio_total_linea, iva_porcentaje, gramos_totales, coste_material, coste_electricidad_total, coste_impresora_total, coste_total, beneficio)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, codigo, pedido_id, producto_id, variant_id, cantidad, cantidad_desde_stock, cantidad_a_fabricar, precio_unitario, precio_total_linea, iva_porcentaje, gramos_totales, coste_material, coste_electricidad_total, coste_impresora_total, coste_total, beneficio)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         randomUUID(),
         await nextCode("order_lines", "LIN-"),
         orderId,
         item.line.productId,
+        item.line.variantId || null,
         Math.round(item.line.quantity),
         0,
         0,
@@ -3222,6 +3241,7 @@ export async function confirmOrder(orderId: string) {
     cantidad_desde_stock: number;
     precio_unitario: number;
     gramos_totales: number;
+    variant_cost: number | null;
     producto_nombre: string;
     gramos_estimados: number;
     tiempo_impresion_horas: number;
@@ -3245,6 +3265,7 @@ export async function confirmOrder(orderId: string) {
        l.cantidad_desde_stock,
        l.precio_unitario,
        l.gramos_totales,
+       (SELECT cost FROM product_variants WHERE id=l.variant_id) AS variant_cost,
        p.nombre AS producto_nombre,
        p.gramos_estimados,
        p.tiempo_impresion_horas,
@@ -3280,7 +3301,8 @@ export async function confirmOrder(orderId: string) {
     const planning = [];
     for (const line of lines) {
       const availableFinished = line.stock_producto_terminado + line.cantidad_desde_stock;
-      const fromStock = Math.min(line.cantidad, availableFinished);
+      // Finished inventory has no size/color identity; variants must be made to order.
+      const fromStock = line.variant_cost == null ? Math.min(line.cantidad, availableFinished) : 0;
       const toManufacture = line.cantidad - fromStock;
       const costs = calculateLineCosts({
         quantity: line.cantidad,
@@ -3295,6 +3317,10 @@ export async function confirmOrder(orderId: string) {
         fromStockUnits: fromStock,
         finishedUnitCost: line.stock_coste_unitario,
       });
+      if (line.variant_cost != null) {
+        costs.costeTotal = roundMoney(line.variant_cost * line.cantidad);
+        costs.beneficio = roundMoney(line.precio_unitario * line.cantidad - costs.costeTotal);
+      }
       totalFromStock += fromStock;
       totalToManufacture += toManufacture;
 
@@ -3503,13 +3529,7 @@ export async function updateOrderRecord(input: {
     throw new Error("Debes mantener al menos una linea valida.");
   }
 
-  const calculations = await Promise.all(
-    validLines.map(async (line) => {
-      const product = await getProductOrThrow(line.productId);
-      const values = draftLineCalculations(product, Math.round(line.quantity), line.unitPrice);
-      return { line, values };
-    }),
-  );
+  const calculations = await Promise.all(validLines.map(priceLine));
   const costeTotalPedido = roundMoney(
     calculations.reduce((sum, item) => sum + item.values.costeTotal, 0),
   );
@@ -3545,12 +3565,13 @@ export async function updateOrderRecord(input: {
     for (const item of calculations) {
       await run(
       `INSERT INTO order_lines
-          (id, codigo, pedido_id, producto_id, cantidad, cantidad_desde_stock, cantidad_a_fabricar, precio_unitario, precio_total_linea, iva_porcentaje, gramos_totales, coste_material, coste_electricidad_total, coste_impresora_total, coste_total, beneficio)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, codigo, pedido_id, producto_id, variant_id, cantidad, cantidad_desde_stock, cantidad_a_fabricar, precio_unitario, precio_total_linea, iva_porcentaje, gramos_totales, coste_material, coste_electricidad_total, coste_impresora_total, coste_total, beneficio)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         randomUUID(),
         await nextCode("order_lines", "LIN-"),
         input.id,
         item.line.productId,
+        item.line.variantId || null,
         Math.round(item.line.quantity),
         0,
         0,
@@ -3882,6 +3903,7 @@ export async function completeManufacturingOrder(manufacturingOrderId: string) {
     impresora_nombre: string | null;
     coste_hora: number | null;
     line_precio_unitario: number | null;
+    variant_cost: number | null;
     line_coste_material: number | null;
     line_coste_electricidad_total: number | null;
     line_cantidad_desde_stock: number | null;
@@ -3911,6 +3933,7 @@ export async function completeManufacturingOrder(manufacturingOrderId: string) {
        pr.nombre AS impresora_nombre,
        pr.coste_hora,
        l.precio_unitario AS line_precio_unitario,
+       (SELECT cost FROM product_variants WHERE id=l.variant_id) AS variant_cost,
        l.coste_material AS line_coste_material,
        l.coste_electricidad_total AS line_coste_electricidad_total,
        l.cantidad_desde_stock AS line_cantidad_desde_stock
@@ -3993,6 +4016,10 @@ export async function completeManufacturingOrder(manufacturingOrderId: string) {
       manufacturingOrderId,
     );
     if (!isStockManufacturing && updatedLineCosts) {
+      if (manufacturingOrder.variant_cost != null) {
+        updatedLineCosts.costeTotal = roundMoney(manufacturingOrder.variant_cost * manufacturingOrder.cantidad);
+        updatedLineCosts.beneficio = roundMoney((manufacturingOrder.line_precio_unitario ?? 0) * manufacturingOrder.cantidad - updatedLineCosts.costeTotal);
+      }
       await run(
         `UPDATE order_lines
          SET precio_total_linea = ?, coste_material = ?, coste_electricidad_total = ?, coste_impresora_total = ?, coste_total = ?, beneficio = ?

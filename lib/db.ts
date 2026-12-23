@@ -341,6 +341,7 @@ async function migrateDatabase() {
   await ensureColumn("manufacturing_orders", "tiempo_estimado_horas", "REAL");
   await rebuildManufacturingOrdersForStockSupport();
   await ensureColumn("manufacturing_orders", "material_id", "TEXT");
+  await ensureColumn("order_lines", "variant_id", "TEXT");
   await ensureColumn("invoices", "total_pagado", "REAL DEFAULT 0");
   await ensureColumn("invoices", "importe_pendiente", "REAL DEFAULT 0");
   await ensureColumn("invoices", "descuento", "REAL DEFAULT 0");
@@ -703,6 +704,12 @@ async function createSchema() {
     CREATE TABLE IF NOT EXISTS suppliers (
       id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, contact TEXT NOT NULL, notes TEXT
     );
+    CREATE TABLE IF NOT EXISTS product_variants (
+      id TEXT PRIMARY KEY, product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      size TEXT NOT NULL, color TEXT NOT NULL, price REAL NOT NULL, cost REAL NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX IF NOT EXISTS idx_variants_product ON product_variants(product_id,active);
     CREATE TABLE IF NOT EXISTS product_designs (
       product_id TEXT PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
       source TEXT NOT NULL, website TEXT NOT NULL, author TEXT NOT NULL,

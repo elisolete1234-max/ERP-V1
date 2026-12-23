@@ -724,14 +724,21 @@ export async function convertPurchaseRequestToStockEntryAction(formData: FormDat
   );
 }
 
-export async function createOrderAction(formData: FormData) {
-  const lines = [1, 2, 3]
-    .map((index) => ({
-      productId: asString(formData.get(`producto_${index}`)),
-      quantity: asDefaultNumber(formData.get(`cantidad_${index}`)),
-      unitPrice: asOptionalNumber(formData.get(`precio_${index}`)),
-    }))
+function orderLines(formData: FormData) {
+  return [1, 2, 3]
+    .map((index) => {
+      const [productId,variantId] = asString(formData.get(`producto_${index}`)).split("|");
+      return {
+        productId, variantId,
+        quantity: asDefaultNumber(formData.get(`cantidad_${index}`)),
+        unitPrice: asOptionalNumber(formData.get(`precio_${index}`)),
+      };
+    })
     .filter((line) => line.productId && line.quantity > 0);
+}
+
+export async function createOrderAction(formData: FormData) {
+  const lines = orderLines(formData);
 
   await executeAndRefresh(
     () =>
@@ -748,13 +755,7 @@ export async function createOrderAction(formData: FormData) {
 }
 
 export async function updateOrderAction(formData: FormData) {
-  const lines = [1, 2, 3]
-    .map((index) => ({
-      productId: asString(formData.get(`producto_${index}`)),
-      quantity: asDefaultNumber(formData.get(`cantidad_${index}`)),
-      unitPrice: asOptionalNumber(formData.get(`precio_${index}`)),
-    }))
-    .filter((line) => line.productId && line.quantity > 0);
+  const lines = orderLines(formData);
 
   await executeAndRefresh(
     () =>
